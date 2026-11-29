@@ -6,7 +6,7 @@
 
 全面支援 Google Antigravity 的三大核心平台：Antigravity 命令列介面（Command-Line Interface）（`agy`）、Antigravity 整合開發環境（Integrated Development Environment）以及 Antigravity 2.0 桌面應用程式。
 
-本外掛程式依據慣例式提交（Conventional Commits）v1.0.0 規範自動產生精確的 Git 提交（Commit），並以單一 `main` 主分支為核心，串聯分支建立、拉取請求（Pull Request）發布、中英雙語發布說明（Release Notes）與雙語說明文件生成等完整生命週期。
+本外掛程式內建零相依性的模型脈絡協定（Model Context Protocol）伺服器，依據慣例式提交（Conventional Commits）v1.0.0 規範自動產生精確的 Git 提交（Commit），並以單一 `main` 主分支為核心，串聯分支建立、拉取請求（Pull Request）發布、中英雙語發布說明（Release Notes）與雙語說明文件生成等完整生命週期。
 
 ## 如何安裝
 
@@ -18,12 +18,12 @@ agy plugin install https://github.com/AndyAWD/antigravity-github-flow
 
 ## 特色亮點
 
-1. **全平台無縫相容**：完美相容於命令列介面終端機、整合開發環境側邊欄對話方塊以及 2.0 桌面版的對話畫布（Chat Canvas）。
-2. **自動導航與流程推進**：專為不熟悉 Git 的開發者設計，人工智慧（Artificial Intelligence）自動分析目前專案狀態，主動引導並推進至下一個合理的 GitHub Flow 步驟。
-3. **慣例式提交規範與自動拆分**：嚴格遵循慣例式提交規範，自動將工作區變更拆分為獨立邏輯群組分次提交，並在提交結尾自動標註 AI 產生者簽名（`Generated-by`）。
-4. **敏捷單一主幹工作模型**：以 `main` 主分支為核心，功能與修復分支皆從 `main` 切出，完成後透過拉取請求或本地安全合併。
-5. **標準化雙語文件與版本發布**：提供多語系拉取請求範本、中英雙語 GitHub Release 發布說明，以及雙語說明文件智慧同步機制。
-6. **全域狀態安全同步**：內建非當前分支多軌本地快轉與診斷決策樹，兼具自動化效率與工作區安全保護。
+1. **內建零相依性 MCP 伺服器（`antigravity-github-flow_git`）**：以純 Node.js 18+ 實作 14 個 Git 與 GitHub CLI（`gh`）結構化工具（免執行 `npm install`），採預設延遲載入（Lazy Loading），首次核准伺服器權限後即可大幅減少終端機確認次數。
+2. **選用輕量級執行專員（`git-runner`）**：可透過 `/agents` 或 `agy --agent git-runner` 切換至 `model: flash` 專員（`mainAgent: true`、`inheritMcp: true`），專注處理 Git 工作流程並節省高階模型額度。
+3. **即時步驟進度清單（`update_steps`）**：於多步驟技能中顯示即時進度（`N/M steps`），並自動相容舊版環境。
+4. **慣例式提交與精準暫存隔離**：自動拆分工作區變更為獨立邏輯提交，透過 `git commit --only` 保留使用者其他已暫存檔案，並在結尾標註 AI 產生者簽名（`Generated-by`）。
+5. **敏捷單一主幹與多軌安全同步**：以 `main` 主分支為核心，內建非當前分支本地快轉與診斷決策樹，兼顧效率與工作區安全。
+6. **標準化雙語文件與版本發布**：提供多語系拉取請求範本、中英雙語 GitHub Release 發布說明，以及雙語說明文件智慧同步機制。
 
 ## 如何管理與切換外掛程式
 
@@ -57,11 +57,22 @@ agy plugin install https://github.com/AndyAWD/antigravity-github-flow
 antigravity-github-flow/
 ├── .github/
 │   └── PULL_REQUEST_TEMPLATE.md
+├── agents/
+│   └── git-runner.md
+├── assets/
+│   └── logo.svg
+├── mcp_config.json
 ├── plugin.json
 ├── package.json
 ├── LICENSE
 ├── README.md
 ├── README.zh-TW.md
+├── scripts/
+│   └── mcp/
+│       ├── gh-tools.mjs
+│       ├── git-exec.mjs
+│       ├── git-tools.mjs
+│       └── server.mjs
 ├── templates/
 │   ├── README.template.md
 │   ├── README.zh-TW.template.md
@@ -70,18 +81,18 @@ antigravity-github-flow/
 │   ├── PULL_REQUEST_TEMPLATE.en.md
 │   └── PULL_REQUEST_TEMPLATE.bilingual.md
 └── skills/
-    ├── auto-next/
-    ├── commit/
-    ├── fetch/
-    ├── github-pr/
-    ├── github-release/
-    ├── init/
-    ├── merge/
-    ├── pull/
-    ├── push/
-    ├── release/
-    ├── sync-readme/
-    └── tag/
+    ├── github-flow-auto-next/
+    ├── github-flow-commit/
+    ├── github-flow-fetch/
+    ├── github-flow-github-pr/
+    ├── github-flow-github-release/
+    ├── github-flow-init/
+    ├── github-flow-merge/
+    ├── github-flow-pull/
+    ├── github-flow-push/
+    ├── github-flow-sync-readme/
+    ├── github-flow-tag/
+    └── github-flow-version/
 ```
 
 ## 指令功能說明
@@ -91,154 +102,149 @@ antigravity-github-flow/
 ### 1. 智慧導航（Auto Next）
 
 ```text
-/agy-github-flow:auto-next
+/github-flow-auto-next
 ```
 
 - **使用情境**：不確定下一步該做什麼，或希望由人工智慧自動推進 GitHub Flow 開發流程時。
 - **運作流程**：
-  1. 背景執行遠端狀態擷取（Fetch）並安全快轉非當前本地分支。
-  2. 檢查專案是否已建立版本控制與 `main` 主分支。
-  3. 檢查工作區變更並自動進行提交與遠端推播（Push）。
-  4. 依工作分支狀態自動推進發布拉取請求、分支合併或建立發布分支。
+  1. 一次呼叫 `git_fetch` 與 `git_repo_status` 完成遠端狀態擷取與全景診斷。
+  2. 檢查衝突、分離標頭、版本控制初始化與 `main` 主分支狀態。
+  3. 依工作區狀態自動導向 `/github-flow-commit`、`/github-flow-pull` 或 `/github-flow-push`。
+  4. 依分支狀態推進拉取請求、合併、標記版本或發布準備，並透過 `update_steps` 回報進度。
 
 ### 2. 慣例式提交（Commit）
 
 ```text
-/agy-github-flow:commit
+/github-flow-commit
 ```
 
 - **使用情境**：開發告一段落，準備將工作區變更寫入版本歷史時。
 - **運作流程**：
-  1. 智慧審查未追蹤檔案：實際檢視檔案內容，於對話中輸出可點擊之 Markdown 表格說明功能與分類，並透過精簡選項清單（`[簡稱分類] 路徑 - 說明`）由使用者自主勾選要加入版本控制的檔案，或決定丟棄/忽略。
-  2. 若包含多項獨立任務，自動拆分為多個邏輯群組分次提交。
-  3. 若在 `main` 主分支，主動引導切出工作分支或直接提交。
-  4. 依據規範產生繁體中文描述並附上 AI 產生者簽名（`Generated-by: [模型名稱] ([思考等級])`，未註明時預設 `Generated-by: Google Antigravity`）。
+  1. 平行呼叫 `git_repo_status`、`git_inspect_untracked` 與 `git_analyze_changes`，檢視未追蹤檔案並輸出可點擊之 Markdown 表格。
+  2. 將主分支處置、未追蹤檔案多選勾選與未選取檔案處置整合為單次 `ask_question` 確認。
+  3. 呼叫 `git_branch_guard` 與 `git_commit` 分組提交，精準提交指定檔案而不影響既有暫存區，並附上 `Generated-by` 簽名。
 
 ### 3. 分支合併（Merge）
 
 ```text
-/agy-github-flow:merge
+/github-flow-merge
 ```
 
 - **使用情境**：功能或修復開發完成，準備整併回 `main` 主分支時。
 - **運作流程**：
-  1. 詢問使用者偏好發起 GitHub 拉取請求或於本地直接合併。
-  2. 本地合併自動切換至 `main`、同步遠端進度後執行 `--no-ff` 合併。
-  3. 合併完成後詢問是否刪除原始工作分支。
+  1. 透過 `git_repo_status` 與 `git_fetch` 檢查乾淨狀態與遠端進度。
+  2. 詢問使用者偏好發起 GitHub 拉取請求或於本地直接合併。
+  3. 本地合併呼叫 `git_merge` 執行 `--no-ff` 合併，完成後詢問是否清理本地／遠端分支。
 
 ### 4. 發布拉取請求（GitHub PR）
 
 ```text
-/agy-github-flow:github-pr
+/github-flow-github-pr
 ```
 
 - **使用情境**：準備從工作分支向 `main` 主分支發起程式碼審查時。
 - **運作流程**：
-  1. 檢查分支狀態，確認不在 `main` 主分支且已同步推播至遠端。
-  2. 透過互動對話方塊詢問拉取請求偏好語言（繁體中文、英文、中英雙語對照）。
-  3. 分析提交差異，自動萃取修改目的、變更摘要、變更類型與受影響元件，產出純文字無表情符號的結構化說明。
-  4. 審查確認後透過 GitHub CLI（`gh pr create`）發布至 GitHub。
+  1. 檢查非主分支狀態、`gh_pr` 登入狀態，並自動偵測分支是否尚未升版號或多檔版號不一致。
+  2. 將「語意化版號選擇（條件式）」與「拉取請求偏好語言（繁體中文、英文、中英雙語對照）」整合於單次 `ask_question` 確認。
+  3. 若選擇升版號則透過 `git_commit` 提交並推播，再產出純文字無表情符號的結構化說明並透過 `gh_pr(action: "create")` 發布至 GitHub。
 
 ### 5. 遠端推播（Push）
 
 ```text
-/agy-github-flow:push
+/github-flow-push
 ```
 
 - **使用情境**：將本地端變更與標籤同步上傳至遠端儲存庫時。
 - **運作流程**：
-  1. 推播前先執行遠端狀態擷取，檢查遠端狀態。
-  2. 確認本地未落後遠端後，執行 `git push -u origin HEAD --follow-tags`。
+  1. 透過 `git_repo_status` 與 `git_fetch` 檢查工作區與遠端狀態。
+  2. 確認本地未落後遠端後，呼叫 `git_push` 推送分支與標籤並建立追蹤。
 
 ### 6. 遠端狀態擷取（Fetch）
 
 ```text
-/agy-github-flow:fetch
+/github-flow-fetch
 ```
 
 - **使用情境**：擷取遠端最新變更與標籤，並在本地多軌快轉更新所有非當前分支時。
 - **運作流程**：
-  1. 執行 `git fetch --all --prune --tags` 下載全域最新物件。
-  2. 掃描所有本地分支，針對非當前分支在背景進行本地安全快轉更新。
-  3. 若遇分叉或衝突則安全略過，維持當前工作區完整性。
+  1. 呼叫 `git_fetch` 執行 `git fetch --all --prune --tags`。
+  2. 安全快轉所有非當前本地分支，遇分叉或無追蹤分支則安全略過。
 
 ### 7. 遠端拉取（Pull）
 
 ```text
-/agy-github-flow:pull
+/github-flow-pull
 ```
 
 - **使用情境**：整合遠端最新進度至當前工作分支時。
 - **運作流程**：
-  1. 強制自動先執行遠端狀態擷取，確保全域資料與非當前分支為最新狀態。
-  2. 針對當前分支進行安全快轉拉取（`git pull --ff-only`）。
-  3. 若因工作區變更、分叉或衝突無法直接拉取，啟動互動選單提供排解建議。
+  1. 先後呼叫 `git_fetch` 與 `git_pull_status` 同步全域狀態並診斷分支。
+  2. 工作區乾淨且可快轉時呼叫 `git_pull(mode: "ff-only")`，異常狀態則以 `ask_question` 提供排解選單。
 
-### 8. 建立發布準備分支（Release）
+### 8. 語意化版號管理（Version）
 
 ```text
-/agy-github-flow:release
+/github-flow-version
 ```
 
-- **使用情境**：準備發布新版本並更新專案版號時。
+- **使用情境**：在當前分支準備發 PR 或打標籤前，依語意化版本（SemVer）同步更新專案版號時。
 - **運作流程**：
-  1. 分析提交紀錄推算語意化版本（Semantic Versioning）。
-  2. 從 `main` 切出 `release/<版號>` 分支。
-  3. 自動更新 `package.json`、`build.gradle`、`pyproject.toml` 等檔案中的版本號並建立提交。
+  1. 掃描專案所有版號定義檔（`package.json`、`plugin.json`、`build.gradle`、`pyproject.toml`、`Cargo.toml` 等）並依提交紀錄推算 SemVer 版號。
+  2. 未指定版號或偵測到跨檔版號不一致時，透過 `ask_question` 提供候選版號供選擇。
+  3. 同步更新所有版號定義檔並透過 `git_commit` 精準提交。
 - **參數與範例**（選用）：
 ```text
-/agy-github-flow:release [vX.Y.Z]
+/github-flow-version [vX.Y.Z]
 ```
 
 ### 9. 自動版號標記（Tag）
 
 ```text
-/agy-github-flow:tag
+/github-flow-tag
 ```
 
 - **使用情境**：在 `main` 主分支完成合併後，為節點標記正式版本標籤時。
 - **運作流程**：
-  1. 限制必須在 `main` 或 `master` 主分支執行。
-  2. 依據語意化版本規範分析合併節點並計算版號。
-  3. 建立 `vX.Y.Z` 標籤並引導推播至遠端。
+  1. 透過 `git_repo_status` 與 `git_fetch` 確認位於乾淨的 `main` 或 `master` 主分支。
+  2. 呼叫 `git_tag(action: "list-untagged")` 分析合併節點與計算 SemVer 版號。
+  3. 呼叫 `git_tag(action: "create")` 建立 `vX.Y.Z` 附註標籤並透過 `git_push` 同步至遠端。
 - **參數與範例**（選用）：
 ```text
-/agy-github-flow:tag [vX.Y.Z]
+/github-flow-tag [vX.Y.Z]
 ```
 
 ### 10. 建立 GitHub 發布（GitHub Release）
 
 ```text
-/agy-github-flow:github-release
+/github-flow-github-release
 ```
 
 - **使用情境**：在 GitHub 儲存庫上建立正式發布說明時。
 - **運作流程**：
-  1. 確認版本號與上一個標籤之間的提交歷史。
-  2. 依據慣例式提交分類，產生中英文雙語變更日誌（Changelog）（無表情符號）與比對連結。
-  3. 審查確認後透過 GitHub CLI（`gh release create`）正式發布。
+  1. 透過 `git_repo_status` 取得正確的前一個標籤（`previousTag`）避免比對退化。
+  2. 依據慣例式提交分類產生中英文雙語變更日誌（無表情符號）與比對連結。
+  3. 審閱確認後透過 `gh_release(action: "create")` 正式發布。
 
 ### 11. 專案初始化（Init）
 
 ```text
-/agy-github-flow:init
+/github-flow-init
 ```
 
 - **使用情境**：全新專案一鍵搭建 GitHub Flow 單一主分支基礎架構時。
 - **運作流程**：
-  1. 檢查或執行 `git init`。
-  2. 建立初始提交。
-  3. 確保主分支名稱為 `main` 並停留在 `main` 準備開始工作。
+  1. 透過 `git_repo_status` 檢查儲存庫狀態。
+  2. 呼叫 `git_init` 初始化儲存庫並確保主分支為 `main`，若為空白儲存庫則透過 `git_commit` 建立初始提交。
 
 ### 12. 說明文件智慧同步（Sync Readme）
 
 ```text
-/agy-github-flow:sync-readme
+/github-flow-sync-readme
 ```
 
 - **使用情境**：全新建立、增量更新或結構重構專案的雙語說明文件時。
 - **運作流程**：
-  1. 解析專案設定檔、遠端儲存庫與 `skills/` 目錄。
+  1. 解析專案設定檔、`agents/`、`assets/`、`mcp_config.json` 與 `skills/` 目錄。
   2. 自動判定執行模式（全新建立、增量更新或結構重構）。
   3. 依標準規格同步產生對稱的 `README.md`（英文）與 `README.zh-TW.md`（繁體中文）。
 
