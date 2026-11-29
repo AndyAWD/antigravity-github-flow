@@ -1,5 +1,28 @@
 {
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "antigravity-github-flow",
+  "displayName": "GitHub Flow",
   "version": "0.1.0",
-  "description": "Antigravity plugin for Conventional Commits and lightweight GitHub Flow branching."
+  "description": "Automated GitHub Flow and Conventional Commits v1.0.0 workflow with MCP Git/GitHub tools, branch guards, bilingual PRs, releases, and README sync.",
+  "logo": "assets/logo.svg",
+  "author": {
+    "name": "AndyAWD",
+    "url": "https://github.com/AndyAWD"
+  },
+  "homepage": "https://github.com/AndyAWD/antigravity-github-flow",
+  "repository": "https://github.com/AndyAWD/antigravity-github-flow",
+  "license": "MIT",
+  "keywords": [
+    "git",
+    "github-flow",
+    "conventional-commits",
+    "pull-request",
+    "release",
+    "semver"
+  ],
+  "suggestedPrompts": [
+    "Analyze my Git repository and advance to the next GitHub Flow step",
+    "Group my working tree changes into Conventional Commits with Generated-by trailer",
+    "Create a Pull Request or bilingual GitHub Release from my current branch"
+  ]
 }
