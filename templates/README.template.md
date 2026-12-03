@@ -68,7 +68,7 @@ Once installed, trigger capabilities using natural language prompts or dedicated
 ### 1. {{COMMAND_1_NAME}}
 
 ```text
-/{{PROJECT_NAME}}:{{COMMAND_1_SKILL_PATH}}
+/{{COMMAND_1_SKILL_NAME}}
 ```
 
 - **When to Use**: {{COMMAND_1_WHEN_TO_USE}}
@@ -78,13 +78,13 @@ Once installed, trigger capabilities using natural language prompts or dedicated
   3. {{COMMAND_1_STEP_3}}
 - **Parameters / Examples** (optional):
 ```text
-/{{PROJECT_NAME}}:{{COMMAND_1_SKILL_PATH}} [options]
+/{{COMMAND_1_SKILL_NAME}} [options]
 ```
 
 ### 2. {{COMMAND_2_NAME}}
 
 ```text
-/{{PROJECT_NAME}}:{{COMMAND_2_SKILL_PATH}}
+/{{COMMAND_2_SKILL_NAME}}
 ```
 
 - **When to Use**: {{COMMAND_2_WHEN_TO_USE}}
@@ -93,7 +93,7 @@ Once installed, trigger capabilities using natural language prompts or dedicated
   2. {{COMMAND_2_STEP_2}}
 - **Parameters / Examples** (optional):
 ```text
-/{{PROJECT_NAME}}:{{COMMAND_2_SKILL_PATH}} [options]
+/{{COMMAND_2_SKILL_NAME}} [options]
 ```
 
 ## License

@@ -6,7 +6,7 @@ An Antigravity plugin for Google Antigravity (AGY), providing a streamlined, agi
 
 Comprehensive support across the three core platforms of Google Antigravity: Antigravity Command-Line Interface (CLI) (`agy`), Antigravity Integrated Development Environment (IDE), and Antigravity 2.0 Desktop Application.
 
-This plugin automatically produces precise Git commits following the Conventional Commits v1.0.0 specification, centered around a single `main` branch, orchestrating branch creation, Pull Request (PR) publication, bilingual GitHub Release notes, and automated bilingual documentation generation.
+This plugin automatically produces precise Git commits following the Conventional Commits v1.0.0 specification, centered around a single `main` branch, orchestrating branch creation, Pull Request (PR) publication, bilingual GitHub Release notes, and automated bilingual documentation generation via a built-in zero-dependency Model Context Protocol (MCP) server.
 
 ## Installation
 
@@ -18,12 +18,12 @@ agy plugin install https://github.com/AndyAWD/antigravity-github-flow
 
 ## Key Features
 
-1. **Seamless Cross-Platform Compatibility**: Fully compatible with Antigravity CLI terminal, IDE sidebar chat, and Antigravity 2.0 Chat Canvas.
-2. **Auto Navigation & Flow Progression**: Designed for developers of all skill levels, AI automatically analyzes project state and advances to the next logical GitHub Flow step.
-3. **Strict Conventional Commits & Auto Splitting**: Built-in rules ensure consistent `<type>[scope]: <description>` structure, automatically split unrelated changes into discrete commits, and attach AI generator attribution (`Generated-by`).
-4. **Streamlined Single-Trunk Model**: Centered around `main`; feature and bugfix branches branch off `main` and merge back cleanly via PR or safe local merge.
-5. **Standardized Bilingual Docs & Release Pipeline**: Integrated multi-language PR templates, bilingual GitHub Release changelogs, and automated bilingual README synchronization.
-6. **Safe Global Synchronization**: Built-in multi-branch background fast-forwarding and diagnostic decision trees balance operational efficiency with workspace safety.
+1. **Built-in Zero-Dependency MCP Server (`antigravity-github-flow_git`)**: Bundles 14 structured Git and GitHub CLI (`gh`) tools over stdio JSON-RPC 2.0 (`Node.js >= 18`, no `npm install` required) with default lazy loading and one-time server approval (`mcp(antigravity-github-flow_git/*)`).
+2. **Optional Flash-Tier Specialist Agent (`git-runner`)**: Switchable via `/agents` or `agy --agent git-runner` (`mainAgent: true`, `model: flash`, `inheritMcp: true`) for fast, token-saving Git workflows.
+3. **Live Step Checklist (`update_steps`)**: Multi-step workflows display real-time progress (`N/M steps`) in CLI and App UI, with automatic fallback for older environments.
+4. **Strict Conventional Commits & Exclusive Index Commits**: Splits unrelated changes into discrete commits, preserves unrelated staged files via `git commit --only`, and attaches AI generator attribution (`Generated-by`).
+5. **Streamlined Single-Trunk Model & Safe Sync**: Centered around `main`, with non-current branch background fast-forwarding and diagnostic decision trees.
+6. **Standardized Bilingual Docs & Release Pipeline**: Integrated multi-language PR templates, bilingual GitHub Release changelogs, and automated bilingual README synchronization.
 
 ## Plugin Management
 
@@ -57,11 +57,22 @@ agy plugin install https://github.com/AndyAWD/antigravity-github-flow
 antigravity-github-flow/
 ├── .github/
 │   └── PULL_REQUEST_TEMPLATE.md
+├── agents/
+│   └── git-runner.md
+├── assets/
+│   └── logo.svg
+├── mcp_config.json
 ├── plugin.json
 ├── package.json
 ├── LICENSE
 ├── README.md
 ├── README.zh-TW.md
+├── scripts/
+│   └── mcp/
+│       ├── gh-tools.mjs
+│       ├── git-exec.mjs
+│       ├── git-tools.mjs
+│       └── server.mjs
 ├── templates/
 │   ├── README.template.md
 │   ├── README.zh-TW.template.md
@@ -70,18 +81,18 @@ antigravity-github-flow/
 │   ├── PULL_REQUEST_TEMPLATE.en.md
 │   └── PULL_REQUEST_TEMPLATE.bilingual.md
 └── skills/
-    ├── auto-next/
-    ├── commit/
-    ├── fetch/
-    ├── github-pr/
-    ├── github-release/
-    ├── init/
-    ├── merge/
-    ├── pull/
-    ├── push/
-    ├── release/
-    ├── sync-readme/
-    └── tag/
+    ├── github-flow-auto-next/
+    ├── github-flow-commit/
+    ├── github-flow-fetch/
+    ├── github-flow-github-pr/
+    ├── github-flow-github-release/
+    ├── github-flow-init/
+    ├── github-flow-merge/
+    ├── github-flow-pull/
+    ├── github-flow-push/
+    ├── github-flow-sync-readme/
+    ├── github-flow-tag/
+    └── github-flow-version/
 ```
 
 ## Commands and Skills
@@ -91,156 +102,151 @@ Once installed, trigger capabilities using natural language prompts or dedicated
 ### 1. Auto Navigation (Auto Next)
 
 ```text
-/agy-github-flow:auto-next
+/github-flow-auto-next
 ```
 
 - **When to Use**: When unsure of the next step, or wishing to automate the GitHub Flow progression.
 - **How It Works**:
-  1. Executes background remote fetch and safely fast-forwards non-current local branches.
-  2. Verifies VCS initialization and `main` branch presence.
-  3. Checks working tree changes and automatically commits and pushes.
-  4. Automatically advances PR creation, merge, or release based on current working branch context.
+  1. Executes `git_fetch` and `git_repo_status` upfront in one read-only exploration phase.
+  2. Verifies VCS initialization, conflicts, detached HEAD, and `main` branch presence.
+  3. Routes working tree changes to `/github-flow-commit` or syncs via `/github-flow-pull` and `/github-flow-push`.
+  4. Advances PR creation, merge, tag, or release based on current branch context while tracking progress via `update_steps`.
 
 ### 2. Conventional Commits (Commit)
 
 ```text
-/agy-github-flow:commit
+/github-flow-commit
 ```
 
 - **When to Use**: When changes are ready to be committed to version history.
 - **How It Works**:
-  1. Smart untracked files review: Inspects file contents, explains functionality, groups files by type, and prompts the user via multi-select to choose which files to track, discard, or ignore.
-  2. Splits multi-task changes into discrete logical commits.
-  3. Guides switching off `main` if on trunk, or commits directly if intended.
-  4. Generates Conventional Commit messages with AI generator trailer (`Generated-by: <model> (<thinking>)`, fallback to `Generated-by: Google Antigravity`).
+  1. Runs `git_repo_status`, `git_inspect_untracked`, and `git_analyze_changes` in parallel, inspects untracked files, and outputs a clickable Markdown table.
+  2. Consolidates main-branch choice, untracked file multi-select, and unselected file disposition into one `ask_question` prompt.
+  3. Runs `git_branch_guard` and executes exclusive grouped commits via `git_commit` with `Generated-by` trailer without clobbering unrelated staged changes.
 
 ### 3. Branch Merge (Merge)
 
 ```text
-/agy-github-flow:merge
+/github-flow-merge
 ```
 
-- **When to Use**: When feature or bugfix branch is complete and ready to merge into `main`.
+- **When to Use**: When a feature or bugfix branch is complete and ready to merge into `main`.
 - **How It Works**:
-  1. Asks user preference between opening a GitHub PR or merging locally.
-  2. For local merge, checks out `main`, syncs remote, and executes `--no-ff` merge.
-  3. Prompts whether to delete the original working branch upon completion.
+  1. Checks clean status and remote sync via `git_repo_status` and `git_fetch`.
+  2. Asks user preference between opening a GitHub PR or merging locally.
+  3. For local merge, executes `git_merge` (`--no-ff`) and optionally cleans up local/remote branches.
 
 ### 4. Open Pull Request (GitHub PR)
 
 ```text
-/agy-github-flow:github-pr
+/github-flow-github-pr
 ```
 
 - **When to Use**: When submitting a pull request to `main` for code review.
 - **How It Works**:
-  1. Verifies current branch is not `main` and is pushed to remote.
-  2. Interactively asks for preferred PR language via `ask_question` (Traditional Chinese, English, or Bilingual).
-  3. Analyzes commit diffs to extract purpose, summary, change type, and affected components (no emojis).
-  4. Reviews PR and publishes via GitHub CLI (`gh pr create`).
+  1. Verifies non-main branch, remote push state, `gh_pr` auth status, and detects whether version manifests have been bumped/synced on the branch.
+  2. Merges optional SemVer version bump selection and PR language preference (Traditional Chinese, English, or Bilingual) into one `ask_question` prompt.
+  3. Commits any selected version bump via `git_commit`, pushes the branch, extracts commit diffs (no emojis), and publishes via `gh_pr(action: "create")`.
 
 ### 5. Remote Push (Push)
 
 ```text
-/agy-github-flow:push
+/github-flow-push
 ```
 
 - **When to Use**: When pushing local commits and tags to remote repository.
 - **How It Works**:
-  1. Runs fetch first to inspect remote state.
-  2. Executes `git push -u origin HEAD --follow-tags` after confirming branch is up to date.
+  1. Checks working tree and remote state via `git_repo_status` and `git_fetch`.
+  2. Calls `git_push` with upstream tracking and `--follow-tags` after behind-check.
 
 ### 6. Remote Fetch (Fetch)
 
 ```text
-/agy-github-flow:fetch
+/github-flow-fetch
 ```
 
 - **When to Use**: When fetching latest remote refs and fast-forwarding non-current local branches.
 - **How It Works**:
-  1. Runs `git fetch --all --prune --tags` to download remote objects.
-  2. Safely fast-forwards all non-current local branches.
-  3. Skips diverged branches without affecting current workspace.
+  1. Calls `git_fetch` (`git fetch --all --prune --tags`).
+  2. Safely fast-forwards all non-current local branches and skips diverged branches.
 
 ### 7. Remote Pull (Pull)
 
 ```text
-/agy-github-flow:pull
+/github-flow-pull
 ```
 
 - **When to Use**: When synchronizing remote commits into current working branch.
 - **How It Works**:
-  1. Mandates preliminary fetch for global state synchronization.
-  2. Performs safe fast-forward pull (`git pull --ff-only`).
-  3. Provides `ask_question` interactive troubleshooting menu if dirty or diverged.
+  1. Runs `git_fetch` and `git_pull_status` upfront.
+  2. Calls `git_pull(mode: "ff-only")` when clean, or presents an `ask_question` decision menu for dirty, diverged, or conflicted states.
 
-### 8. Release Branch (Release)
+### 8. Semantic Version Bump (Version)
 
 ```text
-/agy-github-flow:release
+/github-flow-version
 ```
 
-- **When to Use**: When preparing a new release and bumping version numbers.
+- **When to Use**: When bumping and synchronizing project version numbers on the current branch before opening a PR or tagging.
 - **How It Works**:
-  1. Calculates SemVer version bump from commit history.
-  2. Creates and checks out `release/<version>` branch from `main`.
-  3. Updates version strings across project manifests (`package.json`, etc.) and commits.
+  1. Scans all version manifests (`package.json`, `plugin.json`, `build.gradle`, `pyproject.toml`, `Cargo.toml`, etc.) and analyzes commit history per SemVer 2.0.0.
+  2. Offers candidate SemVer versions via `ask_question` when no explicit version is provided or when manifest versions are out of sync.
+  3. Updates all detected version manifests symmetrically and commits exclusively via `git_commit`.
 - **Parameters / Examples** (optional):
 ```text
-/agy-github-flow:release [vX.Y.Z]
+/github-flow-version [vX.Y.Z]
 ```
 
 ### 9. Version Tag (Tag)
 
 ```text
-/agy-github-flow:tag
+/github-flow-tag
 ```
 
 - **When to Use**: When tagging a released commit on `main`.
 - **How It Works**:
-  1. Restricts execution strictly to `main` or `master`.
-  2. Determines next version tag according to SemVer rules.
-  3. Tags commit with `vX.Y.Z` and assists in remote push.
+  1. Verifies clean `main`/`master` branch via `git_repo_status` and `git_fetch`.
+  2. Lists untagged commits via `git_tag(action: "list-untagged")` and derives SemVer tag.
+  3. Creates annotated `vX.Y.Z` tag via `git_tag(action: "create")` and pushes with `git_push`.
 - **Parameters / Examples** (optional):
 ```text
-/agy-github-flow:tag [vX.Y.Z]
+/github-flow-tag [vX.Y.Z]
 ```
 
 ### 10. GitHub Release (Release Notes)
 
 ```text
-/agy-github-flow:github-release
+/github-flow-github-release
 ```
 
 - **When to Use**: When creating an official release on GitHub.
 - **How It Works**:
-  1. Confirms version tag and retrieves commits since previous tag.
+  1. Resolves previous tag safely (using `HEAD^` when `HEAD` is already tagged) via `git_repo_status`.
   2. Categorizes changes by commit type and produces bilingual changelog (no emojis) with compare link.
-  3. Reviews and publishes via GitHub CLI (`gh release create`).
+  3. Publishes via `gh_release(action: "create")`.
 
 ### 11. Scaffolding Init (Init)
 
 ```text
-/agy-github-flow:init
+/github-flow-init
 ```
 
 - **When to Use**: When scaffolding GitHub Flow single-trunk structure for a new repository.
 - **How It Works**:
-  1. Initializes git repository if needed.
-  2. Creates initial commit.
-  3. Ensures branch is named `main` and stays checked out.
+  1. Inspects repository state via `git_repo_status`.
+  2. Initializes repository and sets `main` branch via `git_init`, then creates initial commit via `git_commit` if empty.
 
 ### 12. Bilingual Documentation Sync (Sync Readme)
 
 ```text
-/agy-github-flow:sync-readme
+/github-flow-sync-readme
 ```
 
 - **When to Use**: When creating, updating, or refactoring bilingual README files.
 - **How It Works**:
-  1. Inspects workspace structure, manifests, and `skills/` directory.
+  1. Inspects workspace manifests, `agents/`, `assets/`, `mcp_config.json`, and `skills/` directory.
   2. Automatically identifies execution mode (Create, Update, or Refactor).
-  3. Synchronizes symmetric `README.md` (English) and `README.zh-TW.md` (Traditional Chinese) adhering to standard specifications.
+  3. Synchronizes symmetric `README.md` (English) and `README.zh-TW.md` (Traditional Chinese).
 
 ## License
 
