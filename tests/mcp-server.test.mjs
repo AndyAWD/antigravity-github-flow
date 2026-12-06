@@ -1,22 +1,24 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { validateReleaseNotesFormat } from '../scripts/mcp/gh-tools.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SERVER_PATH = path.resolve(__dirname, '../scripts/mcp/server.mjs');
 
 class McpTestClient {
-  constructor(useContentLength = false) {
+  constructor(useContentLength = false, extraEnv = {}) {
     this.useContentLength = useContentLength;
     this.nextId = 1;
     this.pending = new Map();
     this.buffer = Buffer.alloc(0);
     this.proc = spawn(process.execPath, [SERVER_PATH], {
       stdio: ['pipe', 'pipe', 'pipe'],
+      env: { ...process.env, ...extraEnv },
     });
     this.stderr = '';
     this.proc.stderr.on('data', (chunk) => {
@@ -289,6 +291,327 @@ test('End-to-end GitHub Flow via MCP tools (including exclusive commit & index p
 
     // 確認無 stray stderr 以外的異常
     assert.equal(readFileSync(path.join(repoDir, 'remote-note.txt'), 'utf8'), 'from remote\n');
+  } finally {
+    await client.close();
+    rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('validateReleaseNotesFormat: accepts standard templates and rejects non-compliant formats', () => {
+  const validCompareNotes = `### What's Changed
+
+#### English
+
+- **Feat:** Harden cross-platform dynamic Node.js launcher and hooks fallback mechanism by @AndyAWD
+- **Fix:** Support \`save-both\` cross-layer isolation self-healing for invalid hardcoded paths by @AndyAWD
+
+#### 繁體中文
+
+- **新功能:** 強化跨平台動態 Node.js 啟動器與掛鉤退讓機制 by @AndyAWD
+- **修正:** 支援 \`save-both\` 跨層隔離自癒失效硬編碼路徑 by @AndyAWD
+
+**Full Changelog**: https://github.com/AndyAWD/antigravity-cli-statusline/compare/v2.2.1...v2.2.2`;
+
+  assert.deepEqual(validateReleaseNotesFormat(validCompareNotes), { valid: true, issues: [] });
+
+  const validInitialNotes = `### What's Changed
+
+#### English
+
+- **Feat:** Initialize GitHub Flow MCP server and bilingual skills by @AndyAWD
+
+#### 繁體中文
+
+- **新功能:** 初始化 GitHub Flow MCP 伺服器與雙語技能 by @AndyAWD
+
+**Full Changelog**: https://github.com/AndyAWD/antigravity-github-flow/commits/v0.1.0`;
+
+  assert.deepEqual(validateReleaseNotesFormat(validInitialNotes), { valid: true, issues: [] });
+
+  const nonCompliantHydrogenNotes = `## What's Changed (English)
+
+**Feat:**
+- \`c62d6e9\` feat(statusline): Harden cross-platform dynamic Node.js launcher by @AndyAWD
+
+---
+
+## 變更內容（繁體中文）
+
+**新功能:**
+- \`c62d6e9\` feat(statusline): 強化跨平台動態 Node.js 啟動器 — @AndyAWD
+
+**Full Changelog**: https://github.com/AndyAWD/antigravity-cli-statusline/compare/v2.2.1...v2.2.2`;
+
+  const badResult = validateReleaseNotesFormat(nonCompliantHydrogenNotes);
+  assert.equal(badResult.valid, false);
+  assert.ok(badResult.issues.some((i) => i.includes("### What's Changed")));
+  assert.ok(badResult.issues.some((i) => i.includes('#### English')));
+  assert.ok(badResult.issues.some((i) => i.includes('#### 繁體中文')));
+  assert.ok(badResult.issues.some((i) => i.includes('獨立粗體段落')));
+  assert.ok(badResult.issues.some((i) => i.includes('---')));
+
+  const nonCompliantSubheadings = `### What's Changed
+
+#### English
+
+- **Feat:** \`c62d6e9\` feat(statusline): Harden launcher by @AndyAWD
+
+#### 繁體中文
+
+- **新功能:** feat(statusline): 強化啟動器 — @AndyAWD
+
+**Full Changelog**: https://github.com/AndyAWD/antigravity-cli-statusline/compare/v2.2.1...v2.2.2`;
+
+  const subRes = validateReleaseNotesFormat(nonCompliantSubheadings);
+  assert.equal(subRes.valid, false);
+  assert.ok(subRes.issues.some((i) => i.includes('裸 Commit SHA')));
+  assert.ok(subRes.issues.some((i) => i.includes('慣例式前綴')));
+  assert.ok(subRes.issues.some((i) => i.includes('by @帳號')));
+
+  const emojiAndPlaceholderNotes = `### What's Changed
+
+#### English
+
+- **Feat:** {{FEAT_DESCRIPTION_EN}} 🚀 by @AndyAWD
+
+#### 繁體中文
+
+- **新功能:** 新增功能 ✨ by @AndyAWD
+
+**Full Changelog**: https://github.com/AndyAWD/demo/compare/v1.0.0...v1.0.1`;
+
+  const emojiRes = validateReleaseNotesFormat(emojiAndPlaceholderNotes);
+  assert.equal(emojiRes.valid, false);
+  assert.ok(emojiRes.issues.some((i) => i.includes('佔位符')));
+  assert.ok(emojiRes.issues.some((i) => i.includes('Emoji')));
+});
+
+test('gh_release and gh_pr schemas and end-to-end execution with mock gh CLI', async () => {
+  const tmpRoot = mkdtempSync(path.join(os.tmpdir(), 'agf-gh-mock-'));
+  const binDir = path.join(tmpRoot, 'bin');
+  const repoDir = path.join(tmpRoot, 'repo');
+  const logFile = path.join(tmpRoot, 'gh-calls.json');
+
+  mkdirSync(binDir, { recursive: true });
+  mkdirSync(repoDir, { recursive: true });
+  writeFileSync(logFile, '[]', 'utf8');
+
+  const fakeGhPath = path.join(binDir, 'gh');
+  const fakeGhScript = `#!${process.execPath}
+import { readFileSync, writeFileSync } from 'node:fs';
+
+const logFile = process.env.AGF_MOCK_GH_LOG;
+const args = process.argv.slice(2);
+let stdin = '';
+if (args.includes('--notes-file') || args.includes('--body-file')) {
+  stdin = readFileSync(0, 'utf8');
+}
+const calls = JSON.parse(readFileSync(logFile, 'utf8'));
+calls.push({ args, stdin });
+writeFileSync(logFile, JSON.stringify(calls, null, 2), 'utf8');
+
+const [group, sub] = args;
+if (group === 'release' && sub === 'view') {
+  process.stdout.write(JSON.stringify({
+    tagName: 'v2.2.2',
+    name: 'v2.2.2',
+    body: 'existing body',
+    url: 'https://github.com/AndyAWD/demo/releases/tag/v2.2.2',
+    isDraft: false,
+    isPrerelease: false,
+    publishedAt: '2026-12-06T12:00:00Z',
+  }));
+} else if (group === 'release' && sub === 'list') {
+  process.stdout.write(JSON.stringify([
+    {
+      tagName: 'v2.2.2',
+      name: 'v2.2.2',
+      isDraft: false,
+      isPrerelease: false,
+      isLatest: true,
+      publishedAt: '2026-12-06T12:00:00Z',
+    },
+  ]));
+} else if (group === 'release' && (sub === 'create' || sub === 'edit')) {
+  const tagArg = args[2] || 'v2.2.2';
+  process.stdout.write(\`https://github.com/AndyAWD/demo/releases/tag/\${tagArg}\\n\`);
+} else if (group === 'pr' && sub === 'edit') {
+  process.stdout.write('https://github.com/AndyAWD/demo/pull/12\\n');
+} else {
+  process.stdout.write('ok\\n');
+}
+`;
+  writeFileSync(fakeGhPath, fakeGhScript, 'utf8');
+  chmodSync(fakeGhPath, 0o755);
+
+  execFileSync('git', ['init', '-b', 'main', repoDir], { encoding: 'utf8' });
+  git(repoDir, ['config', 'user.name', 'Test User']);
+  git(repoDir, ['config', 'user.email', 'test@example.com']);
+  writeFileSync(path.join(repoDir, 'README.md'), '# Demo\n', 'utf8');
+  git(repoDir, ['add', 'README.md']);
+  git(repoDir, ['commit', '-m', 'chore: init']);
+
+  const client = new McpTestClient(false, {
+    PATH: `${binDir}:${process.env.PATH || ''}`,
+    AGF_MOCK_GH_LOG: logFile,
+  });
+
+  const validNotes = `### What's Changed
+
+#### English
+
+- **Feat:** Support gh_release view, list, and edit actions by @AndyAWD
+
+#### 繁體中文
+
+- **新功能:** 支援 gh_release 檢視、列舉與編輯操作 by @AndyAWD
+
+**Full Changelog**: https://github.com/AndyAWD/demo/compare/v2.2.1...v2.2.2`;
+
+  try {
+    await client.request('initialize', { protocolVersion: '2025-03-26', capabilities: {} });
+    client.notify('notifications/initialized', {});
+
+    const listRes = await client.request('tools/list', {});
+    const ghReleaseTool = listRes.result.tools.find((t) => t.name === 'gh_release');
+    const ghPrTool = listRes.result.tools.find((t) => t.name === 'gh_pr');
+    assert.deepEqual(ghReleaseTool.inputSchema.properties.action.enum, [
+      'auth-status',
+      'view',
+      'list',
+      'create',
+      'edit',
+    ]);
+    assert.ok(ghReleaseTool.inputSchema.properties.limit);
+    assert.ok(ghReleaseTool.inputSchema.properties.allowCustomFormat);
+    assert.deepEqual(ghPrTool.inputSchema.properties.action.enum, ['auth-status', 'view', 'create', 'edit']);
+    assert.ok(ghPrTool.inputSchema.properties.pr);
+
+    // 1. gh_release view
+    const viewRes = await client.callTool('gh_release', { repoPath: repoDir, action: 'view', tag: 'v2.2.2' });
+    assert.equal(viewRes.isError, false);
+    assert.equal(viewRes.data.exists, true);
+    assert.equal(viewRes.data.release.tagName, 'v2.2.2');
+
+    // 2. gh_release list
+    const listRelRes = await client.callTool('gh_release', { repoPath: repoDir, action: 'list', limit: 5 });
+    assert.equal(listRelRes.isError, false);
+    assert.equal(listRelRes.data.installed, true);
+    assert.equal(listRelRes.data.releases.length, 1);
+
+    // 3. gh_release create rejected for invalid format without invoking gh
+    const beforeRejectCalls = JSON.parse(readFileSync(logFile, 'utf8')).length;
+    const badCreateRes = await client.callTool('gh_release', {
+      repoPath: repoDir,
+      action: 'create',
+      tag: 'v2.2.2',
+      notes: '## Bad Format\n\n- `c62d6e9` feat: broken',
+    });
+    assert.equal(badCreateRes.isError, false);
+    assert.equal(badCreateRes.data.success, false);
+    assert.equal(badCreateRes.data.code, 'INVALID_RELEASE_NOTES_FORMAT');
+    assert.ok(badCreateRes.data.issues.length > 0);
+    assert.match(badCreateRes.data.expectedTemplate, /### What's Changed/);
+    assert.equal(JSON.parse(readFileSync(logFile, 'utf8')).length, beforeRejectCalls);
+
+    // 4. gh_release create succeeds with valid bilingual notes
+    const goodCreateRes = await client.callTool('gh_release', {
+      repoPath: repoDir,
+      action: 'create',
+      tag: 'v2.2.2',
+      title: 'v2.2.2',
+      notes: validNotes,
+    });
+    assert.equal(goodCreateRes.isError, false);
+    assert.equal(goodCreateRes.data.success, true);
+    assert.equal(goodCreateRes.data.url, 'https://github.com/AndyAWD/demo/releases/tag/v2.2.2');
+
+    // 5. gh_release create with allowCustomFormat: true bypasses validation
+    const customCreateRes = await client.callTool('gh_release', {
+      repoPath: repoDir,
+      action: 'create',
+      tag: 'v2.2.3',
+      notes: 'Custom format explicitly requested by user.',
+      allowCustomFormat: true,
+    });
+    assert.equal(customCreateRes.isError, false);
+    assert.equal(customCreateRes.data.success, true);
+
+    // 6. gh_release edit works even with dirty worktree
+    writeFileSync(path.join(repoDir, 'README.md'), '# Demo dirty\n', 'utf8');
+    const editRelRes = await client.callTool('gh_release', {
+      repoPath: repoDir,
+      action: 'edit',
+      tag: 'v2.2.2',
+      title: 'v2.2.2',
+      notes: validNotes,
+      draft: false,
+      prerelease: true,
+    });
+    assert.equal(editRelRes.isError, false);
+    assert.equal(editRelRes.data.success, true);
+    assert.equal(editRelRes.data.url, 'https://github.com/AndyAWD/demo/releases/tag/v2.2.2');
+
+    // 7. gh_release edit without updatable fields returns error
+    const emptyEditRelRes = await client.callTool('gh_release', {
+      repoPath: repoDir,
+      action: 'edit',
+      tag: 'v2.2.2',
+    });
+    assert.equal(emptyEditRelRes.isError, true);
+
+    // 8. gh_pr edit
+    const editPrRes = await client.callTool('gh_pr', {
+      repoPath: repoDir,
+      action: 'edit',
+      pr: '12',
+      title: 'New Title',
+      body: 'Updated body',
+      base: 'main',
+    });
+    assert.equal(editPrRes.isError, false);
+    assert.equal(editPrRes.data.success, true);
+    assert.equal(editPrRes.data.url, 'https://github.com/AndyAWD/demo/pull/12');
+
+    // 9. gh_pr edit without updatable fields returns error
+    const emptyEditPrRes = await client.callTool('gh_pr', {
+      repoPath: repoDir,
+      action: 'edit',
+    });
+    assert.equal(emptyEditPrRes.isError, true);
+
+    const recorded = JSON.parse(readFileSync(logFile, 'utf8'));
+    assert.deepEqual(recorded[0].args, [
+      'release',
+      'view',
+      'v2.2.2',
+      '--json',
+      'tagName,name,body,url,isDraft,isPrerelease,publishedAt',
+    ]);
+    assert.deepEqual(recorded[1].args, [
+      'release',
+      'list',
+      '--limit',
+      '5',
+      '--json',
+      'tagName,name,isDraft,isPrerelease,isLatest,publishedAt',
+    ]);
+    assert.deepEqual(recorded[2].args, ['release', 'create', 'v2.2.2', '--title', 'v2.2.2', '--notes-file', '-']);
+    assert.equal(recorded[2].stdin, validNotes);
+    assert.deepEqual(recorded[4].args, [
+      'release',
+      'edit',
+      'v2.2.2',
+      '--title',
+      'v2.2.2',
+      '--notes-file',
+      '-',
+      '--draft=false',
+      '--prerelease=true',
+    ]);
+    assert.equal(recorded[4].stdin, validNotes);
+    assert.deepEqual(recorded[5].args, ['pr', 'edit', '12', '--title', 'New Title', '--base', 'main', '--body-file', '-']);
+    assert.equal(recorded[5].stdin, 'Updated body');
   } finally {
     await client.close();
     rmSync(tmpRoot, { recursive: true, force: true });

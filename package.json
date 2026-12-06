@@ -10,6 +10,6 @@
   "type": "module",
   "private": true,
   "scripts": {
-    "test": "node --test tests/mcp-server.test.mjs"
+    "test": "node --test tests/mcp-server.test.mjs tests/skills-guardrails.test.mjs"
   }
 }
