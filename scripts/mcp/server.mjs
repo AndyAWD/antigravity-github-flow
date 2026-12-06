@@ -145,7 +145,7 @@ export function startMcpStdioServer(handler = new GitHubFlowMcpHandler()) {
   const drainBuffer = () => {
     while (buffer.length > 0) {
       const preview = buffer.subarray(0, Math.min(buffer.length, 32)).toString('utf8');
-      if (preview.startsWith('Content-Length:')) {
+      if (/^Content-Length:/i.test(preview)) {
         const headerEnd = buffer.indexOf('\r\n\r\n');
         if (headerEnd === -1) return;
         const headerStr = buffer.subarray(0, headerEnd).toString('utf8');

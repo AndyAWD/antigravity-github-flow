@@ -94,6 +94,7 @@ export function runGit(repoPath, args, options = {}) {
   return execFileSync('git', ['-C', repoPath, '-c', 'core.quotePath=false', ...args], {
     encoding: 'utf8',
     maxBuffer: MAX_BUFFER,
+    windowsHide: true,
     env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...(options.env || {}) },
     timeout: options.timeout,
     input: options.input,
@@ -119,6 +120,7 @@ export function runGh(repoPath, args, options = {}) {
     cwd: repoPath,
     encoding: 'utf8',
     maxBuffer: MAX_BUFFER,
+    windowsHide: true,
     env: { ...process.env, GH_PROMPT_DISABLED: '1', ...(options.env || {}) },
     timeout: options.timeout,
     input: options.input,
