@@ -18,6 +18,10 @@ description: 專為不熟悉 Git 的使用者設計的自動模式，AI 會自�
 
 ## 執行的階段與判斷邏輯（一次探索 → 一次確認 → 一次連續執行）
 
+> **防停等與同回合強制呼叫護欄**：
+> 1. **禁止過渡宣告停等**：命中任何子技能或後續步驟（如轉入 `github-flow-commit`、`github-flow-init`、`github-flow-tag`、`github-flow-pull`、`github-flow-push`）時，**嚴禁只輸出過渡性說明文字就結束回合**，必須在同一回合直接呼叫下一個工具或 `ask_question`。
+> 2. **同回合強制呼叫 `ask_question`**：所有互動確認點必須在輸出前置表格／說明文字的**同一個回覆回合（Same Turn）內立即附上 `ask_question` 工具呼叫**；嚴禁只輸出文字就結束回合等待使用者輸入「繼續」，亦嚴禁以純文字編號選項取代 `ask_question` 工具呼叫（若需更新 `update_steps` 可於同回合平行送出）。
+
 請在背景安靜檢查，不要將生硬的指令輸出給使用者，只需用親切白話文說明即將執行的動作。
 
 ### 階段零：一次探索（前置 Fetch 與全景診斷）
@@ -57,21 +61,26 @@ description: 專為不熟悉 Git 的使用者設計的自動模式，AI 會自�
 7. **階段四：流程推進（Flow Progression）**
    - **情境 1：目前在 `main` 或 `master` 主分支，且有新節點尚未打標籤（`untaggedCommits.length > 0`）**：
      - 若存在 `latestTag`：讀取並執行 `github-flow-tag` 技能，接著建議執行 `github-flow-github-release`。
-     - 若尚無任何標籤（`!latestTag`）：以 `ask_question` 詢問是否進行初版發布（執行 `github-flow-tag`）或暫不標記（進入階段五）。
+     - 若尚無任何標籤（`!latestTag`）：在同一個回覆回合立即呼叫 `ask_question` 詢問是否進行初版發布（執行 `github-flow-tag`）或暫不標記（進入階段五）：
+       ```json
+       {"questions":[{"question":"目前在 main 主分支且尚未建立任何版本標籤。請問是否準備進行初版發布？","options":["暫不標記，準備開發新功能（進入下一步選單）","是，進行初版發布並打上版本標籤（執行 tag 技能）"],"is_multi_select":false}]}
+       ```
    - **情境 2：目前在非主分支，工作區乾淨且已推送到遠端**：
      - 呼叫 `gh_pr(action: "view")` 檢查線上 PR 狀態：
        - 若狀態為 `MERGED` → 執行前置檢查 C 清理流程。
        - 若已有 `OPEN` PR → 告知使用者目前 PR 審查中，**嚴格禁止重複執行 `github-flow-github-pr`**。
-       - 若無開啟中的 PR → 以 `ask_question` 確認是否開發完成；選「是」則執行 `github-flow-github-pr`（或 `github-flow-merge`）。
+       - 若無開啟中的 PR → 在同一個回覆回合立即呼叫 `ask_question` 確認是否開發完成；選「是」則執行 `github-flow-github-pr`（或 `github-flow-merge`）：
+         ```json
+         {"questions":[{"question":"目前工作分支進度已推播至雲端。請問本功能或修復是否已開發完畢，準備發起 Pull Request 審查？","options":["是，功能已完成，準備發起 PR 審查","否，仍在開發中，暫時保留分支"],"is_multi_select":false}]}
+         ```
    - **情境 3：純本地儲存庫（`remotes.length === 0`）**：
-     - 在非主分支且工作區乾淨時，以 `ask_question` 詢問是否執行 `github-flow-merge` 合併回主分支。
+     - 在非主分支且工作區乾淨時，在同一個回覆回合立即呼叫 `ask_question` 詢問是否執行 `github-flow-merge` 合併回主分支。
 
 8. **階段五：迷航求助（Fallback）**
-   - 在 `main`/`master` 主分支且一切同步乾淨時，呼叫 `ask_question` 顯示選單：
-     1. 開發新功能（建立 `feature/<name>` 分支）
-     2. 修復 Bug（建立 `fix/<name>` 分支）
-     3. 更新專案版號（執行 `github-flow-version` 技能）
-     4. 從雲端擷取並拉取最新程式碼（執行 `github-flow-pull` 技能）
+   - 在 `main`/`master` 主分支且一切同步乾淨時，在同一個回覆回合立即呼叫 `ask_question` 顯示選單（嚴禁僅以純文字清單印出選單）：
+     ```json
+     {"questions":[{"question":"目前的專案狀態乾淨且已與遠端同步，接下來您想做什麼？","options":["開發新功能（建立 feature/* 分支）","修復 Bug（建立 fix/* 分支）","更新專案版號（執行 github-flow-version 技能）","從雲端擷取並拉取最新程式碼（執行 github-flow-pull 技能）"],"is_multi_select":false}]}
+     ```
 
 ## 嚴格禁止事項（Anti-patterns）
 

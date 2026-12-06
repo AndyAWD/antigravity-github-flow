@@ -34,12 +34,14 @@ description: 專為 GitHub 拉取請求（Pull Request）設計的多語系說�
    - 檢查 `git diff --name-only origin/<defaultBranch>..HEAD`（無 remote 則 `git diff --name-only <defaultBranch>..HEAD`），判斷本分支是否已修改過版號定義檔，以及多檔版號是否一致。
    - 若專案存在版號定義檔，且「本分支尚未更新版號檔」或「多檔版號不一致」，讀取 `git log origin/<defaultBranch>..HEAD --oneline`，依 SemVer 2.0.0 規則（`BREAKING CHANGE`/`feat!:` → MAJOR；`feat:` → MINOR；`fix:`/`perf:`/`refactor:` → PATCH）推算候選新版號。
 
-### 步驟 2：一次合併確認（`ask_question`）
+### 步驟 2：同回合一次合併確認（`ask_question`）
+
+> **同回合強制呼叫護欄（防停等）**：輸出前置表格／說明文字的**同一個回覆回合（Same Turn）內，必須立即附上 `ask_question` 工具呼叫**；嚴禁只輸出文字／版本清單就結束回合等待使用者輸入「繼續」，亦嚴禁以純文字編號選項取代 `ask_question` 工具呼叫（若需更新 `update_steps` 可於同回合平行送出）。
 
 將本次需要確認的題目**合併在同一次 `ask_question` 的 `questions` 陣列中**（不拆成兩輪詢問）：
 
 - **題目 1（條件式 — 僅當存在版號檔且「尚未更新版號」或「多檔版號不一致」時納入）**：
-  - 呼叫 `ask_question` 前，先於對話簡短列出偵測到的各版號檔現行版本。
+  - 在**同一個回覆回合（Same Turn）**內簡短列出各版號檔現行版本並**立即呼叫 `ask_question` 工具**，嚴禁列出版本後就結束回合或以純文字選項取代 `ask_question`。
   - `question`：`本分支尚未更新版號（或各檔版號不一致），發起 PR 前是否先依語意化版本（SemVer）更新並提交版號？`
   - `options`：依當前基準版號與提交類型列出具體候選（建議版號放首位，例：`0.2.0（MINOR — 依 feat 提交推算）`、`0.1.1（PATCH）`、`1.0.0（MAJOR）`、若不一致另附 `僅對齊至目前最高版號 X.Y.Z`、`維持原版號不變更，直接發起 PR`）。
   - `is_multi_select`：`false`。
@@ -49,7 +51,13 @@ description: 專為 GitHub 拉取請求（Pull Request）設計的多語系說�
   - `options`：`["繁體中文", "英文", "中英雙語對照"]`
   - `is_multi_select`：`false`。
 
-> 若執行環境不支援 `ask_question`，維持原版號不變更並預設使用繁體中文。
+標準 `ask_question` 參數結構範例（嚴禁字面照抄 `<...>` 佔位符，僅於需要題目 1 時納入第一題）：
+
+```json
+{"questions":[{"question":"本分支尚未更新版號（或各檔版號不一致），發起 PR 前是否先依語意化版本（SemVer）更新並提交版號？","options":["<建議版號>（<層級>）","<次要候選版號>","維持原版號不變更，直接發起 PR"],"is_multi_select":false},{"question":"請選擇本次 Pull Request（拉取請求）要使用的語言：","options":["繁體中文","英文","中英雙語對照"],"is_multi_select":false}]}
+```
+
+> 僅當系統明確未提供 `ask_question` 工具時，才可降級為維持原版號不變更並預設使用繁體中文；只要 `ask_question` 工具可用，必須實際呼叫。
 
 ### 步驟 2.5：依確認執行版號更新與遠端推播
 
@@ -65,16 +73,18 @@ description: 專為 GitHub 拉取請求（Pull Request）設計的多語系說�
 
 ### 步驟 4：依所選語言產出 PR 內容
 
-**排版規範**：嚴格禁止在 PR 標題與內文中使用任何 Emoji 表情符號，維持純文字專業風格。
-- 繁體中文：參考 `templates/PULL_REQUEST_TEMPLATE.md`
-- 英文：參考 `templates/PULL_REQUEST_TEMPLATE.en.md`
-- 中英雙語對照：參考 `templates/PULL_REQUEST_TEMPLATE.bilingual.md`
+**排版規範**：嚴格禁止在 PR 標題與內文中使用任何 Emoji 表情符號，維持純文字專業風格。請讀取外掛根目錄的對應範本（相對於本 `SKILL.md` 為 `../../templates/`，非目標專案工作區）：
+- 繁體中文：參考 [PULL_REQUEST_TEMPLATE.md](../../templates/PULL_REQUEST_TEMPLATE.md)
+- 英文：參考 [PULL_REQUEST_TEMPLATE.en.md](../../templates/PULL_REQUEST_TEMPLATE.en.md)
+- 中英雙語對照：參考 [PULL_REQUEST_TEMPLATE.bilingual.md](../../templates/PULL_REQUEST_TEMPLATE.bilingual.md)
 
-### 步驟 5：審閱確認與透過 `gh_pr` 建立
+### 步驟 5：審閱確認與透過 `gh_pr` 建立或編輯
 
 1. 將產出的 PR 標題與內文完整呈現於對話中供使用者審核。
 2. 若使用者確認無誤且步驟 1 查得 `gh` 已登入（`authenticated === true`）：
-   - 呼叫 `gh_pr(repoPath, action: "create", title: "<PR 標題>", body: "<PR 內文>", base: "<目標主分支>")`。
+   - **建立新 PR**：呼叫 `gh_pr(repoPath, action: "create", title: "<PR 標題>", body: "<PR 內文>", base: "<目標主分支>")`。
+   - **更新既有 PR**：呼叫 `gh_pr(repoPath, action: "edit", pr: "<選填 PR 編號或 URL>", title: "<PR 標題>", body: "<PR 內文>", base: "<選填目標主分支>")`。
+   - **禁止終端直呼 `gh`**：嚴禁透過 `run_command` 直接執行 `gh pr` 指令，避免沙盒環境下的 TLS 憑證驗證失敗。
 3. 若未安裝或未登入 `gh`，輸出 Markdown 供使用者手動複製至 GitHub 網頁發起 PR。
 
 ## 嚴格禁止事項（Anti-patterns）

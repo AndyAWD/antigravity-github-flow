@@ -26,7 +26,7 @@ description: 專為 Google Antigravity 外掛程式設計的說明文件智慧�
 1. 檢查工作區根目錄是否存在 `plugin.json` 與 `package.json`：讀取 `name`、`displayName`、`version` 與 `description`。
 2. 獲取遠端 Git 儲存庫網址（可透過 `git_repo_status` 取得 `originUrl` 或預設 `https://github.com/<username>/<plugin-name>`）。
 3. 掃描 `skills/` 目錄：讀取各子目錄 `SKILL.md` 的 YAML Frontmatter（`name` 與 `description`）與核心流程。
-4. 掃描其他自訂擴充元件（若有）：檢查 `agents/`、`assets/`、`mcp_config.json`、`scripts/mcp/`、`hooks/`、`rules/`、`templates/`。
+4. 掃描其他自訂擴充元件（若有）：檢查 `agents/`、`assets/`、`mcp_config.json`、`scripts/mcp/`、`hooks.json`（及選用的 `hooks/` 輔助腳本）、`rules/`、`templates/`。
 5. 檢查根目錄是否已存在 `README.md` 與 `README.zh-TW.md`。
 
 ### 步驟 2：智慧判定執行模式（三態自動分流）
@@ -46,13 +46,14 @@ description: 專為 Google Antigravity 外掛程式設計的說明文件智慧�
 5. **特色亮點**：條列 4 至 6 項核心優勢。
 6. **如何管理與切換外掛程式**：每一行指令使用縮排獨立單行程式碼區塊搭配清單圓點 `• `（含空行確保 GitHub 獨立複製按鈕正常渲染）：`agy plugin list`、`agy plugin enable <plugin-name>`、`agy plugin disable <plugin-name>`、`agy plugin uninstall <plugin-name>`。
 7. **專案資料夾目錄**：乾淨直觀的 ASCII 樹狀圖。
-8. **指令功能說明**：針對每個技能條列說明，包含獨立單行指令區塊（遵循 Antigravity 官方規範 **`/<skill-name>`**，與 `SKILL.md` 的 `name` 及資料夾名稱完全一致）、使用情境、運作流程與參數範例。
+8. **指令功能說明**：針對每個技能條列說明，包含獨立單行指令區塊（預設使用 **`/<skill-name>`**，與 `SKILL.md` 的 `name` 及資料夾名稱一致；跨外掛同名消歧時支援 **`/<plugin-name>:<skill-name>`**）、使用情境、運作流程與參數範例。
 9. **授權條款**：標示 MIT 等授權資訊。
 
 ### 步驟 4：執行撰寫或更新雙語檔案
 
-1. 參考 `templates/README.template.md` 產出或更新 `README.md`。
-2. 參考 `templates/README.zh-TW.template.md` 產出或更新 `README.zh-TW.md`。
+範本檔案位於外掛根目錄 `templates/`（相對於本 `SKILL.md` 為 `../../templates/`，非使用者目標專案工作區）：
+1. 參考 [README.template.md](../../templates/README.template.md) 產出或更新目標專案的 `README.md`。
+2. 參考 [README.zh-TW.template.md](../../templates/README.zh-TW.template.md) 產出或更新目標專案的 `README.zh-TW.md`。
 3. 繁體中文規範檢驗：台灣慣用詞彙、專有名詞首次出現採「中文譯名（英文完整原文）」格式、程度詞附具體基準。
 
 ### 步驟 5：總結報告

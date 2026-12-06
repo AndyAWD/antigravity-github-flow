@@ -33,19 +33,10 @@ description: 依照 GitHub Flow 規則執行分支合併至 main 主分支。當
 
 ### 第二步：確認合併方式（`ask_question`）
 
+> **同回合強制呼叫護欄（防停等）**：輸出前置表格／說明文字的**同一個回覆回合（Same Turn）內，必須立即附上 `ask_question` 工具呼叫**；嚴禁只輸出文字就結束回合等待使用者輸入「繼續」，亦嚴禁以純文字編號選項取代 `ask_question` 工具呼叫（若需更新 `update_steps` 可於同回合平行送出）。
+
 ```json
-{
-  "questions": [
-    {
-      "question": "目前在工作分支，請問您希望如何進行合併？",
-      "options": [
-        "透過 GitHub 建立 Pull Request 進行審查與線上合併",
-        "直接在本地端將目前分支合併至 main 主分支"
-      ],
-      "is_multi_select": false
-    }
-  ]
-}
+{"questions":[{"question":"目前在工作分支，請問您希望如何進行合併？","options":["透過 GitHub 建立 Pull Request 進行審查與線上合併","直接在本地端將目前分支合併至 main 主分支"],"is_multi_select":false}]}
 ```
 
 - **若選擇建立 Pull Request**：
@@ -57,7 +48,10 @@ description: 依照 GitHub Flow 規則執行分支合併至 main 主分支。當
   2. **若回傳 `MERGE_CONFLICT`**：
      - 單純衝突由 AI 編輯排解 `conflictFiles` 後，**直接呼叫 `git_commit(repoPath, message: "Merge branch '<原始工作分支>' into main", files: conflictFiles)`** 完成合併提交（**嚴格禁止執行原生 `git commit` 或 `git add -A`**）。
      - 複雜衝突則保留衝突狀態並向使用者說明衝突檔案。
-  3. **合併順利完成後（分支清理確認）**：使用 `ask_question`（`is_multi_select: true`）詢問是否刪除剛才合併的原始分支：
+  3. **合併順利完成後（分支清理確認）**：在回報合併結果的**同一個回覆回合（Same Turn）**內，立即呼叫 `ask_question`（`is_multi_select: true`）詢問是否刪除剛才合併的原始分支（嚴禁只輸出文字選項等待「繼續」）：
+     ```json
+     {"questions":[{"question":"分支已成功合併至主分支，請問是否一併清理剛才合併的原始分支？","options":["刪除本地分支","刪除遠端分支","保留分支，不刪除"],"is_multi_select":true}]}
+     ```
      - `刪除本地分支` → 呼叫 `git_merge(repoPath, action: "delete-local-branch", sourceBranch: <原始分支>)`
      - `刪除遠端分支` → 呼叫 `git_push(repoPath, deleteRemoteBranch: <原始分支>)`
      - `保留分支，不刪除` → 保持現狀。

@@ -37,7 +37,10 @@ description: 依據 SemVer 2.0.0 規範，分析 main 主分支上未標籤的�
 2. **若未手動指定版號**：
    - 呼叫 `git_tag(repoPath, action: "list-untagged")` 取得 `latestTag`、`commitsSinceLatestTag` 與 `mergeCommitsSinceLatestTag`。
    - 若存在 `latestTag` 且 `commitsSinceLatestTag.length === 0`：告知「目前主分支所有提交皆已打過標籤，無需重複標記」並結束。
-   - 若 `mergeCommitsSinceLatestTag.length > 1`：呼叫 `ask_question` 詢問要僅標記最近一次合併節點或全部合併節點。
+   - 若 `mergeCommitsSinceLatestTag.length > 1`：在說明未標籤合併節點的**同一個回覆回合（Same Turn）**內立即呼叫 `ask_question` 詢問要僅標記最近一次合併節點或全部合併節點（嚴禁只輸出文字選項就結束回合等待使用者輸入「繼續」，亦嚴禁以純文字編號取代 `ask_question`）：
+     ```json
+     {"questions":[{"question":"偵測到多個尚未打標籤的合併節點，請問要如何標記版本標籤？","options":["僅為最近一次合併節點標記新版號","逐一為所有未標籤合併節點標記版號","取消標記操作"],"is_multi_select":false}]}
+     ```
    - 若尚無任何標籤（`isInitialRelease === true`）：預設初始版號為 `v1.0.0`（或參考 `package.json` 的 `version` 加上 `v` 前綴）。
    - 否則依 SemVer 2.0.0 規則分析提交紀錄：`BREAKING CHANGE` / `feat!:` / `fix!:` → MAJOR；`feat:` → MINOR；`fix:` / `perf:` / `refactor:` → PATCH，產出帶 `v` 前綴之新版號。
 

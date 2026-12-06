@@ -29,26 +29,34 @@ description: 安全拉取遠端最新進度至當前工作分支。執行時強�
 
 ### 第二步：依診斷狀態處理
 
+> **同回合強制呼叫護欄（防停等）**：遇到 `DIRTY_WORKTREE`、`DIVERGED`、`NO_UPSTREAM_*`、`DETACHED_HEAD` 或第三步 `CONFLICT` 時，在說明診斷狀態的**同一個回覆回合（Same Turn）內，必須立即附上 `ask_question` 工具呼叫**；嚴禁只輸出診斷文字或純文字編號清單就結束回合等待使用者輸入「繼續」（若需更新 `update_steps` 可於同回合平行送出）。
+
+標準 `ask_question` 參數結構範例（嚴禁字面照抄 `<...>` 佔位符，亦嚴禁在選項加上 `1. ` 編號前綴）：
+
+```json
+{"questions":[{"question":"<依診斷狀態填入明確問題>","options":["<建議處理方式>","<替代處理方式>","取消操作"],"is_multi_select":false}]}
+```
+
 - **`BEHIND_CAN_FAST_FORWARD`**：直接呼叫 `git_pull(repoPath, mode: "ff-only")`，成功後回報更新摘要。
 - **`CLEAN_UP_TO_DATE`**：告知使用者目前分支已是最新狀態，無需拉取。
 - **`AHEAD_ONLY`**：告知使用者目前分支超前遠端，無遠端進度需要拉取，並建議執行 `/github-flow-push`。
 - **`NO_REMOTE`**：告知使用者尚未設定任何遠端儲存庫。
-- **`DIRTY_WORKTREE`**：呼叫 `ask_question` 詢問：
+- **`DIRTY_WORKTREE`**：在同回合呼叫 `ask_question` 詢問：
   1. `先暫存變更（git stash）後拉取，拉取完畢再還原（git stash pop）` → 呼叫 `git_pull(mode: "stash-and-pull")`。
   2. `將目前的修改先建立 Commit 後再拉取` → **立即中止並提示使用者先執行 `/github-flow-commit`**（嚴禁在本技能代為提交）。
   3. `放棄本地未提交的修改（git reset --hard）後拉取` → 確認後透過 `run_command` 執行 `git reset --hard HEAD` 後再呼叫 `git_pull(mode: "ff-only")`。
   4. `取消拉取操作`。
-- **`DIVERGED`**：呼叫 `ask_question` 詢問：
+- **`DIVERGED`**：在同回合呼叫 `ask_question` 詢問：
   1. `以變基方式拉取（git pull --rebase），保持線型歷史整潔` → 呼叫 `git_pull(mode: "rebase")`。
   2. `以普通合併方式拉取（git pull --no-rebase），建立合併節點` → 呼叫 `git_pull(mode: "no-rebase")`。
   3. `放棄本地提交，強制對齊遠端（git reset --hard @{u}）` → 確認後執行。
   4. `取消拉取操作`。
-- **`NO_UPSTREAM_REMOTE_EXISTS` / `NO_UPSTREAM_REMOTE_MISSING`**：呼叫 `ask_question` 詢問追蹤同名分支並拉取（`git_pull(mode: "set-upstream-and-pull")`）、拉取 `main`（`git_pull(mode: "pull-main")`）或取消。
-- **`DETACHED_HEAD`**：呼叫 `ask_question` 詢問建立新分支（`git_branch_guard`）或切回 `main` 後拉取（`git_merge(action: "checkout", targetBranch: "main")` + `git_pull(mode: "ff-only")`）。
+- **`NO_UPSTREAM_REMOTE_EXISTS` / `NO_UPSTREAM_REMOTE_MISSING`**：在同回合呼叫 `ask_question` 詢問追蹤同名分支並拉取（`git_pull(mode: "set-upstream-and-pull")`）、拉取 `main`（`git_pull(mode: "pull-main")`）或取消。
+- **`DETACHED_HEAD`**：在同回合呼叫 `ask_question` 詢問建立新分支（`git_branch_guard`）或切回 `main` 後拉取（`git_merge(action: "checkout", targetBranch: "main")` + `git_pull(mode: "ff-only")`）。
 
 ### 第三步：衝突處理（若 `git_pull` 回傳 `CONFLICT`）
 
-呼叫 `ask_question` 詢問：
+在說明衝突檔案的**同一個回覆回合（Same Turn）**內立即呼叫 `ask_question` 詢問（嚴禁只輸出衝突文字等待「繼續」）：
 1. `請 AI 協助分析衝突標記並逐一排解衝突檔案`：編輯排解 `conflictFiles` 後，**直接呼叫 `git_commit(repoPath, message: "Merge branch '<remote>/<branch>' into <當前分支>", files: conflictFiles)`** 完成合併提交，**嚴格禁止執行原生 `git commit`**。
 2. `中止本次拉取並還原至拉取前狀態`：呼叫 `git_pull(repoPath, mode: "abort")`。
 3. `由我自行手動編輯檔案解決衝突`：保留衝突標記並提示完成後可使用 `/github-flow-commit` 提交。
