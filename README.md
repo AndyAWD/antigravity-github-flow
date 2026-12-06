@@ -80,6 +80,9 @@ antigravity-github-flow/
 │   ├── PULL_REQUEST_TEMPLATE.md
 │   ├── PULL_REQUEST_TEMPLATE.en.md
 │   └── PULL_REQUEST_TEMPLATE.bilingual.md
+├── tests/
+│   ├── mcp-server.test.mjs
+│   └── skills-guardrails.test.mjs
 └── skills/
     ├── github-flow-auto-next/
     ├── github-flow-commit/
@@ -146,7 +149,7 @@ Once installed, trigger capabilities using natural language prompts or dedicated
 - **How It Works**:
   1. Verifies non-main branch, remote push state, `gh_pr` auth status, and detects whether version manifests have been bumped/synced on the branch.
   2. Merges optional SemVer version bump selection and PR language preference (Traditional Chinese, English, or Bilingual) into one `ask_question` prompt.
-  3. Commits any selected version bump via `git_commit`, pushes the branch, extracts commit diffs (no emojis), and publishes via `gh_pr(action: "create")`.
+  3. Commits any selected version bump via `git_commit`, pushes the branch, extracts commit diffs (no emojis), and publishes or updates via `gh_pr(action: "create" / "edit")`.
 
 ### 5. Remote Push (Push)
 
@@ -221,9 +224,9 @@ Once installed, trigger capabilities using natural language prompts or dedicated
 
 - **When to Use**: When creating an official release on GitHub.
 - **How It Works**:
-  1. Resolves previous tag safely (using `HEAD^` when `HEAD` is already tagged) via `git_repo_status`.
-  2. Categorizes changes by commit type and produces bilingual changelog (no emojis) with compare link.
-  3. Publishes via `gh_release(action: "create")`.
+  1. Resolves previous tag safely (using `HEAD^` when `HEAD` is already tagged) via `git_repo_status`, and inspects existing releases via `gh_release(action: "view" / "list")`.
+  2. Categorizes changes by commit type and produces standardized bilingual changelog (no emojis) matching `templates/RELEASE.template.md` with compare link.
+  3. Publishes or updates via `gh_release(action: "create" / "edit")` with automatic MCP-level format validation.
 
 ### 11. Scaffolding Init (Init)
 

@@ -80,6 +80,9 @@ antigravity-github-flow/
 │   ├── PULL_REQUEST_TEMPLATE.md
 │   ├── PULL_REQUEST_TEMPLATE.en.md
 │   └── PULL_REQUEST_TEMPLATE.bilingual.md
+├── tests/
+│   ├── mcp-server.test.mjs
+│   └── skills-guardrails.test.mjs
 └── skills/
     ├── github-flow-auto-next/
     ├── github-flow-commit/
@@ -146,7 +149,7 @@ antigravity-github-flow/
 - **運作流程**：
   1. 檢查非主分支狀態、`gh_pr` 登入狀態，並自動偵測分支是否尚未升版號或多檔版號不一致。
   2. 將「語意化版號選擇（條件式）」與「拉取請求偏好語言（繁體中文、英文、中英雙語對照）」整合於單次 `ask_question` 確認。
-  3. 若選擇升版號則透過 `git_commit` 提交並推播，再產出純文字無表情符號的結構化說明並透過 `gh_pr(action: "create")` 發布至 GitHub。
+  3. 若選擇升版號則透過 `git_commit` 提交並推播，再產出純文字無表情符號的結構化說明並透過 `gh_pr(action: "create" / "edit")` 發布或更新至 GitHub。
 
 ### 5. 遠端推播（Push）
 
@@ -221,9 +224,9 @@ antigravity-github-flow/
 
 - **使用情境**：在 GitHub 儲存庫上建立正式發布說明時。
 - **運作流程**：
-  1. 透過 `git_repo_status` 取得正確的前一個標籤（`previousTag`）避免比對退化。
-  2. 依據慣例式提交分類產生中英文雙語變更日誌（無表情符號）與比對連結。
-  3. 審閱確認後透過 `gh_release(action: "create")` 正式發布。
+  1. 透過 `git_repo_status` 取得正確的前一個標籤（`previousTag`）避免比對退化，並支援透過 `gh_release(action: "view" / "list")` 檢視既有發布。
+  2. 依據慣例式提交分類與外掛標準範本（`templates/RELEASE.template.md`）產生中英文雙語變更日誌（無表情符號）與比對連結。
+  3. 審閱確認後透過 `gh_release(action: "create" / "edit")` 發布或更新，並於伺服器層自動驗證範本格式。
 
 ### 11. 專案初始化（Init）
 
