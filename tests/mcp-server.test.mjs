@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { validateReleaseNotesFormat } from '../scripts/mcp/gh-tools.mjs';
+import { shouldDisableOptionalLocks } from '../scripts/mcp/git-exec.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SERVER_PATH = path.resolve(__dirname, '../scripts/mcp/server.mjs');
@@ -612,6 +613,78 @@ if (group === 'release' && sub === 'view') {
     assert.equal(recorded[4].stdin, validNotes);
     assert.deepEqual(recorded[5].args, ['pr', 'edit', '12', '--title', 'New Title', '--base', 'main', '--body-file', '-']);
     assert.equal(recorded[5].stdin, 'Updated body');
+  } finally {
+    await client.close();
+    rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('shouldDisableOptionalLocks guards read-only git subcommands without touching mutating ones', () => {
+  assert.equal(shouldDisableOptionalLocks(['status', '--porcelain']), true);
+  assert.equal(shouldDisableOptionalLocks(['diff']), true);
+  assert.equal(shouldDisableOptionalLocks(['diff-files', '-p']), true);
+  assert.equal(shouldDisableOptionalLocks(['ls-files', '-z']), true);
+  assert.equal(shouldDisableOptionalLocks(['commit', '-m', 'x']), false);
+  assert.equal(shouldDisableOptionalLocks(['add', '.']), false);
+  assert.equal(shouldDisableOptionalLocks(['pull', '--ff-only']), false);
+  assert.equal(shouldDisableOptionalLocks(['branch', '-vv'], { noOptionalLocks: true }), true);
+  assert.equal(shouldDisableOptionalLocks(['status', '--porcelain'], { noOptionalLocks: false }), false);
+  assert.equal(shouldDisableOptionalLocks(['symbolic-ref', '--short', 'HEAD']), true);
+  assert.equal(shouldDisableOptionalLocks(['symbolic-ref', 'HEAD', 'refs/heads/main']), false);
+});
+
+test('Read-only MCP tools never rewrite .git/index or leave .git/index.lock behind', async () => {
+  const tmpRoot = mkdtempSync(path.join(os.tmpdir(), 'agf-lock-safe-'));
+  const repoDir = path.join(tmpRoot, 'repo');
+  mkdirSync(repoDir, { recursive: true });
+
+  const client = new McpTestClient(false);
+  try {
+    await client.request('initialize', { protocolVersion: '2025-03-26', capabilities: {} });
+    client.notify('notifications/initialized', {});
+
+    execFileSync('git', ['init', '-b', 'main', repoDir], { encoding: 'utf8' });
+    git(repoDir, ['config', 'user.name', 'Test User']);
+    git(repoDir, ['config', 'user.email', 'test@example.com']);
+    const appPath = path.join(repoDir, 'app.txt');
+    writeFileSync(appPath, 'hello\n', 'utf8');
+    git(repoDir, ['add', 'app.txt']);
+    git(repoDir, ['commit', '-m', 'chore: init']);
+    git(repoDir, ['remote', 'add', 'origin', 'https://example.com/demo.git']);
+
+    const indexPath = path.join(repoDir, '.git', 'index');
+    const lockPath = path.join(repoDir, '.git', 'index.lock');
+    const oldTime = new Date('2020-01-01T00:00:00.000Z');
+    utimesSync(indexPath, oldTime, oldTime);
+    const touchedTime = new Date('2021-01-01T00:00:00.000Z');
+    utimesSync(appPath, touchedTime, touchedTime);
+    writeFileSync(path.join(repoDir, 'extra.txt'), 'untracked\n', 'utf8');
+
+    for (const toolName of ['git_repo_status', 'git_pull_status', 'git_inspect_untracked', 'git_analyze_changes']) {
+      const res = await client.callTool(toolName, { repoPath: repoDir });
+      assert.equal(res.isError, false, `${toolName} should succeed`);
+      if (toolName === 'git_pull_status') {
+        assert.equal(res.data.status, 'NO_UPSTREAM_REMOTE_MISSING');
+      }
+      assert.equal(existsSync(lockPath), false, `${toolName} must not leave .git/index.lock`);
+      assert.equal(
+        Math.floor(statSync(indexPath).mtimeMs / 1000),
+        Math.floor(oldTime.getTime() / 1000),
+        `${toolName} must not rewrite .git/index`
+      );
+    }
+
+    writeFileSync(appPath, 'hello\nworld\n', 'utf8');
+    const dirtyRes = await client.callTool('git_analyze_changes', { repoPath: repoDir });
+    assert.equal(dirtyRes.isError, false, 'git_analyze_changes should succeed with unstaged edits');
+    assert.ok(dirtyRes.data.unstagedStat.includes('app.txt'), 'unstagedStat should report modified app.txt');
+    assert.ok(dirtyRes.data.unstagedDiff.includes('+world'), 'unstagedDiff should include added line');
+    assert.equal(existsSync(lockPath), false, 'git_analyze_changes must not leave .git/index.lock on dirty worktree');
+    assert.equal(
+      Math.floor(statSync(indexPath).mtimeMs / 1000),
+      Math.floor(oldTime.getTime() / 1000),
+      'git_analyze_changes must not rewrite .git/index on dirty worktree'
+    );
   } finally {
     await client.close();
     rmSync(tmpRoot, { recursive: true, force: true });
