@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { closeSync, existsSync, lstatSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
 import path from 'node:path';
 import {
@@ -263,20 +262,16 @@ function handleGitRepoStatus({ repoPath }) {
   const isDetachedHead = Boolean(hasHeadCommit && !currentBranch);
   const defaultBranch = detectDefaultBranch(repoRoot);
 
-  const remotesRaw = safeGit(repoRoot, ['remote']);
+  const remotesRaw = safeGit(repoRoot, ['remote'], { noOptionalLocks: true });
   const remotes = remotesRaw ? remotesRaw.split('\n').filter(Boolean) : [];
-  const originUrl = remotes.includes('origin') ? safeGit(repoRoot, ['remote', 'get-url', 'origin']) : null;
+  const originUrl = remotes.includes('origin') ? safeGit(repoRoot, ['remote', 'get-url', 'origin'], { noOptionalLocks: true }) : null;
 
   const trackedStatusLines = getTrackedDirtyLines(repoRoot);
   const hasTrackedChanges = trackedStatusLines.length > 0;
 
   let untrackedRaw = '';
   try {
-    untrackedRaw = execFileSync(
-      'git',
-      ['-C', repoRoot, '-c', 'core.quotePath=false', 'ls-files', '-z', '--others', '--exclude-standard'],
-      { encoding: 'utf8', env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } },
-    );
+    untrackedRaw = runGit(repoRoot, ['ls-files', '-z', '--others', '--exclude-standard']);
   } catch {
     untrackedRaw = '';
   }
@@ -362,7 +357,7 @@ function handleGitFetch({ repoPath }) {
     return { success: false, error: 'not_a_repo', message: '目前目錄不是 Git 儲存庫。' };
   }
 
-  const remotesRaw = safeGit(cwd, ['remote']);
+  const remotesRaw = safeGit(cwd, ['remote'], { noOptionalLocks: true });
   const remotes = remotesRaw ? remotesRaw.split('\n').filter(Boolean) : [];
   if (remotes.length === 0) {
     return {
@@ -380,7 +375,7 @@ function handleGitFetch({ repoPath }) {
   }
 
   const currentBranch = safeGit(cwd, ['symbolic-ref', '--short', 'HEAD']) || null;
-  const worktreesRaw = safeGit(cwd, ['worktree', 'list', '--porcelain']);
+  const worktreesRaw = safeGit(cwd, ['worktree', 'list', '--porcelain'], { noOptionalLocks: true });
   const checkedOutBranches = new Set();
   if (worktreesRaw) {
     for (const line of worktreesRaw.split('\n')) {
@@ -538,7 +533,7 @@ function handleGitPullStatus({ repoPath }) {
     return { status: 'NOT_A_REPO', message: '目前目錄不是 Git 儲存庫。' };
   }
 
-  const remotesRaw = safeGit(cwd, ['remote']);
+  const remotesRaw = safeGit(cwd, ['remote'], { noOptionalLocks: true });
   const remotes = remotesRaw ? remotesRaw.split('\n').filter(Boolean) : [];
   if (remotes.length === 0) {
     return { status: 'NO_REMOTE', message: '尚未設定任何遠端儲存庫（remote）。' };
@@ -605,11 +600,7 @@ function handleGitInspectUntracked({ repoPath }) {
 
   let rawOutput = '';
   try {
-    rawOutput = execFileSync(
-      'git',
-      ['-C', repoRoot, '-c', 'core.quotePath=false', 'ls-files', '-z', '--others', '--exclude-standard'],
-      { encoding: 'utf8', env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } },
-    );
+    rawOutput = runGit(repoRoot, ['ls-files', '-z', '--others', '--exclude-standard']);
   } catch {
     rawOutput = '';
   }
@@ -636,7 +627,7 @@ function handleGitAnalyzeChanges({ repoPath, fetchFirst = false, includeUnstaged
   const repoRoot = safeGit(cwd, ['rev-parse', '--show-toplevel']) || cwd;
 
   if (fetchFirst) {
-    const remotes = safeGit(repoRoot, ['remote']);
+    const remotes = safeGit(repoRoot, ['remote'], { noOptionalLocks: true });
     if (remotes) {
       safeGit(repoRoot, ['fetch', '--all', '--prune', '--tags', '--quiet'], { timeout: 10000 });
     }
@@ -657,10 +648,10 @@ function handleGitAnalyzeChanges({ repoPath, fetchFirst = false, includeUnstaged
       .filter(Boolean),
     stagedStat: safeGit(repoRoot, ['diff', '--cached', '--stat']) || '',
     stagedDiff: clip(safeGit(repoRoot, ['diff', '--cached'])),
-    unstagedStat: includeUnstaged ? safeGit(repoRoot, ['diff', '--stat']) || '' : '',
-    unstagedDiff: includeUnstaged ? clip(safeGit(repoRoot, ['diff'])) : '',
+    unstagedStat: includeUnstaged ? safeGit(repoRoot, ['diff-files', '--stat']) || '' : '',
+    unstagedDiff: includeUnstaged ? clip(safeGit(repoRoot, ['diff-files', '-p'])) : '',
     recentCommits: (safeGit(repoRoot, ['log', '--oneline', '-10']) || '').split('\n').filter(Boolean),
-    branches: (safeGit(repoRoot, ['branch', '-vv']) || '').split('\n').filter(Boolean),
+    branches: (safeGit(repoRoot, ['branch', '-vv'], { noOptionalLocks: true }) || '').split('\n').filter(Boolean),
   };
 }
 
@@ -727,11 +718,7 @@ function handleGitCommit({ repoPath, message, files }) {
     if (hasHead) {
       let untrackedOut = '';
       try {
-        untrackedOut = execFileSync(
-          'git',
-          ['-C', repoRoot, '-c', 'core.quotePath=false', 'ls-files', '-z', '--others', '--exclude-standard', '--', ...normalizedFiles],
-          { encoding: 'utf8', env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } },
-        );
+        untrackedOut = runGit(repoRoot, ['ls-files', '-z', '--others', '--exclude-standard', '--', ...normalizedFiles]);
       } catch {
         untrackedOut = '';
       }
@@ -762,7 +749,7 @@ function handleGitPush({ repoPath, remote = 'origin', setUpstream = true, follow
   const cwd = validateRepoPath(repoPath);
   const cleanRemote = assertSafeRefName(remote, 'remote');
 
-  const remotesRaw = safeGit(cwd, ['remote']);
+  const remotesRaw = safeGit(cwd, ['remote'], { noOptionalLocks: true });
   const remotes = remotesRaw ? remotesRaw.split('\n').filter(Boolean) : [];
   if (remotes.length === 0) {
     return { success: false, code: 'NO_REMOTE', message: '目前專案為純本地儲存庫，尚未設定遠端儲存庫。' };
@@ -1017,7 +1004,7 @@ function handleGitInit({ repoPath, defaultBranch = 'main' }) {
   const currentBranch = safeGit(cwd, ['symbolic-ref', '--short', 'HEAD']);
 
   if (!hasHead) {
-    runGit(cwd, ['symbolic-ref', 'HEAD', `refs/heads/${targetBranch}`]);
+    runGit(cwd, ['symbolic-ref', 'HEAD', `refs/heads/${targetBranch}`], { noOptionalLocks: false });
   } else if (currentBranch === 'master' && targetBranch !== 'master') {
     runGit(cwd, ['branch', '-m', 'master', targetBranch]);
   }
