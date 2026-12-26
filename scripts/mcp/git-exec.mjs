@@ -5,6 +5,49 @@ import { fileURLToPath } from 'node:url';
 
 const MAX_BUFFER = 10 * 1024 * 1024;
 
+const NO_OPTIONAL_LOCKS_SUBCOMMANDS = new Set([
+  'status',
+  'diff',
+  'diff-files',
+  'diff-index',
+  'ls-files',
+  'log',
+  'rev-parse',
+  'rev-list',
+  'show-ref',
+  'merge-base',
+  'merge-tree',
+  'describe',
+  'for-each-ref',
+  'interpret-trailers',
+]);
+
+/**
+ * 判斷指定的 Git 子指令是否應停用選用鎖定檔（避免唯讀查詢建立 .git/index.lock）。
+ */
+export function shouldDisableOptionalLocks(args, options = {}) {
+  if (typeof options.noOptionalLocks === 'boolean') {
+    return options.noOptionalLocks;
+  }
+  if (!Array.isArray(args) || args.length === 0) {
+    return false;
+  }
+  if (args[0] === 'symbolic-ref') {
+    return args.includes('--short') && !args.includes('-d') && !args.includes('--delete');
+  }
+  return NO_OPTIONAL_LOCKS_SUBCOMMANDS.has(args[0]);
+}
+
+/**
+ * 組合傳遞給 git 執行檔的完整參數陣列。
+ */
+export function buildGitArgs(repoPath, args, options = {}) {
+  const disableLocks = shouldDisableOptionalLocks(args, options);
+  return disableLocks
+    ? ['-C', repoPath, '--no-optional-locks', '-c', 'core.quotePath=false', ...args]
+    : ['-C', repoPath, '-c', 'core.quotePath=false', ...args];
+}
+
 /**
  * 驗證並正規化工作區 Git 儲存庫根目錄絕對路徑。
  */
@@ -91,11 +134,19 @@ export function validateRelativeRepoFile(repoPath, filePath) {
  * 在指定儲存庫目錄執行 Git 指令（失敗時拋出例外）。
  */
 export function runGit(repoPath, args, options = {}) {
-  return execFileSync('git', ['-C', repoPath, '-c', 'core.quotePath=false', ...args], {
+  const disableLocks = shouldDisableOptionalLocks(args, options);
+  const fullArgs = buildGitArgs(repoPath, args, { ...options, noOptionalLocks: disableLocks });
+  const env = {
+    ...process.env,
+    GIT_TERMINAL_PROMPT: '0',
+    ...(disableLocks ? { GIT_OPTIONAL_LOCKS: '0' } : {}),
+    ...(options.env || {}),
+  };
+  return execFileSync('git', fullArgs, {
     encoding: 'utf8',
     maxBuffer: MAX_BUFFER,
     windowsHide: true,
-    env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...(options.env || {}) },
+    env,
     timeout: options.timeout,
     input: options.input,
   });
