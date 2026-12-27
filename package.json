@@ -10,6 +10,7 @@
   "type": "module",
   "private": true,
   "scripts": {
-    "test": "node --test tests/mcp-server.test.mjs tests/skills-guardrails.test.mjs"
+    "build:remote-skill": "node scripts/build-remote-skill.mjs",
+    "test": "node --test tests/mcp-server.test.mjs tests/skills-guardrails.test.mjs tests/remote-skill.test.mjs"
   }
 }
