@@ -2,6 +2,15 @@
  * 零相依版本控制文件格式驗證器（供 MCP 伺服器與 Remote Agents 技能共用）。
  */
 
+function stripCodeSpans(text) {
+  return text.replace(/```[\s\S]*?```/g, '').replace(/`[^`\n]+`/g, '');
+}
+
+const RELEASE_AUTHOR_REGEX = /\sby\s+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?(?:\[bot\])?$/;
+const RELEASE_PLACEHOLDER_REGEX = /<(?:簡明|對應|英文|繁體中文|摘要|GitHub帳號|帳號|類別|本次版本號|owner|repo|username|previousTag|currentTag|tag)[^>\n]*>/i;
+const PR_PLACEHOLDER_REGEX = /<(?:PR\s*標題|標題|內文|分支|目標分支|working-branch|base-branch|owner|repo|TODO|placeholder)[^>\n]*>/i;
+const PR_TEMPLATE_COMMENT_REGEX = /<!--\s*(?:請(?:說明|具體條列|在符合|標記|確認)|提交\s*PR\s*前請|Please\s+(?:describe|list|check|mark|confirm)|Describe\s+the\s+steps)/i;
+
 /**
  * 驗證發布說明是否符合外掛標準雙語範本（RELEASE.template.md）。
  */
@@ -32,7 +41,12 @@ export function validateReleaseNotesFormat(notes) {
     issues.push('`#### 繁體中文` 區塊必須位於 `#### English` 區塊之後。');
   }
 
-  if (/\{\{[A-Z0-9_]+\}\}/.test(normalized) || /<(?:簡明|對應)[^>]+>/.test(normalized)) {
+  const changelogLine = lines.find((line) => /^\*\*Full Changelog\*\*: https:\/\/\S+$/.test(line.trim())) || '';
+  if (
+    /\{\{[A-Z0-9_]+\}\}/.test(normalized) ||
+    RELEASE_PLACEHOLDER_REGEX.test(stripCodeSpans(normalized)) ||
+    /<[^>\s]+>/.test(changelogLine)
+  ) {
     issues.push('發布說明包含尚未替換的範本佔位符（例如 `{{...}}` 或 `<...>`）。');
   }
 
@@ -74,6 +88,13 @@ export function validateReleaseNotesFormat(notes) {
 
     if (disallowDashAuthor && sectionLines.some((line) => /\s—\s@[A-Za-z0-9-]+/.test(line))) {
       issues.push(`${label} 區塊作者標註須統一使用 \`by @帳號\`，禁止使用 \`— @帳號\`。`);
+    }
+    if (
+      validItems.some(
+        (line) => !RELEASE_AUTHOR_REGEX.test(line.trim()) && !(disallowDashAuthor && /\s—\s@[A-Za-z0-9-]+/.test(line))
+      )
+    ) {
+      issues.push(`${label} 區塊每筆項目結尾皆須附有效作者標註（\`by @<GitHub帳號>\`）。`);
     }
 
     return validItems.length;
@@ -219,9 +240,10 @@ function detectPrLanguage(lines) {
  */
 export function validatePrBodyFormat(body, lang = 'auto') {
   const issues = [];
+  const warnings = [];
   const normalized = typeof body === 'string' ? body.replace(/\r\n/g, '\n').trim() : '';
   if (!normalized) {
-    return { valid: false, detectedLang: null, issues: ['PR 內文不可為空。'] };
+    return { valid: false, detectedLang: null, issues: ['PR 內文不可為空。'], warnings };
   }
 
   const allowedLangs = new Set(['auto', 'zh-TW', 'en', 'bilingual']);
@@ -230,6 +252,7 @@ export function validatePrBodyFormat(body, lang = 'auto') {
       valid: false,
       detectedLang: null,
       issues: [`不支援的 PR 語系參數：${lang}（允許值：auto、zh-TW、en、bilingual）。`],
+      warnings,
     };
   }
 
@@ -237,17 +260,24 @@ export function validatePrBodyFormat(body, lang = 'auto') {
     issues.push('PR 內文嚴格禁止包含任何 Emoji 表情符號。');
   }
 
-  if (/\{\{[A-Z0-9_]+\}\}/.test(normalized)) {
-    issues.push('PR 內文包含尚未替換的範本佔位符（例如 `{{...}}`）。');
+  const withoutComments = normalized.replace(/<!--[\s\S]*?-->/g, '');
+  if (/\{\{[A-Z0-9_]+\}\}/.test(normalized) || PR_PLACEHOLDER_REGEX.test(stripCodeSpans(withoutComments))) {
+    issues.push('PR 內文包含尚未替換的範本佔位符（例如 `{{...}}` 或 `<...>`）。');
   }
 
-  const withoutComments = normalized.replace(/<!--[\s\S]*?-->/g, '');
+  const htmlComments = stripCodeSpans(normalized).match(/<!--[\s\S]*?-->/g) || [];
+  if (htmlComments.some((c) => PR_TEMPLATE_COMMENT_REGEX.test(c))) {
+    issues.push('PR 內文殘留範本提示 HTML 註解，請清除後再送出。');
+  } else if (htmlComments.some((c) => !/^<!--\s*(?:English|繁體中文)\s*-->$/.test(c.trim()))) {
+    warnings.push('偵測到殘留 HTML 註解，建議確認是否需於送出 PR 前清除。');
+  }
+
   const lines = withoutComments.split('\n');
   const detectedLang = lang === 'auto' ? detectPrLanguage(lines) : lang;
 
   if (!detectedLang) {
     issues.push('無法辨識 PR 範本語系，請確認包含標準 `## ` 區塊標題（繁體中文、英文或中英雙語對照）。');
-    return { valid: false, detectedLang: null, issues };
+    return { valid: false, detectedLang: null, issues, warnings };
   }
 
   const requiredHeadings = PR_HEADINGS[detectedLang];
@@ -302,5 +332,5 @@ export function validatePrBodyFormat(body, lang = 'auto') {
     }
   }
 
-  return { valid: issues.length === 0, detectedLang, issues };
+  return { valid: issues.length === 0, detectedLang, issues, warnings };
 }

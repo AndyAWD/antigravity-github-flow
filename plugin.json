@@ -2,7 +2,7 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "antigravity-github-flow",
   "displayName": "GitHub Flow",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Automated GitHub Flow and Conventional Commits v1.0.0 workflow with MCP Git/GitHub tools, branch guards, bilingual PRs, releases, and README sync.",
   "logo": "assets/logo.svg",
   "author": {

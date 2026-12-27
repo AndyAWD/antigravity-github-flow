@@ -127,6 +127,7 @@ test('buildRemoteSkill produces a self-contained single-script .js bundle synced
     assert.doesNotMatch(builtCli, /__INLINED_DOCS_VALIDATORS__/);
     assert.doesNotMatch(builtCli, /^\s*(?:import|export)\s+/m);
     assert.doesNotMatch(builtCli, /\brequire\s*\(/);
+    assert.ok(builtCli.replace(/\r\n/g, '\n').split('\n').length <= 800, 'built validate-docs.js must stay <= 800 lines');
   } finally {
     rmSync(tmpRoot, { recursive: true, force: true });
   }
@@ -296,6 +297,36 @@ test('standalone validate-docs.js CLI works in both CJS and ESM directories for 
     assert.equal(zhPrRes.status, 0);
     assert.equal(zhPrRes.json.valid, true);
     assert.equal(zhPrRes.json.detectedLang, 'zh-TW');
+    assert.deepEqual(zhPrRes.json.warnings, []);
+
+    const templateCommentPr = validZhPr.replace('## 修改目的', '## 修改目的\n\n<!-- 請說明本次修改的背景原因 -->');
+    const tplCommentRes = runCli(cli, ['pr', '--lang', 'zh-TW'], templateCommentPr);
+    assert.equal(tplCommentRes.status, 1);
+    assert.equal(tplCommentRes.json.valid, false);
+    assert.ok(tplCommentRes.json.issues.some((i) => i.includes('殘留範本提示 HTML 註解')));
+
+    const checklistCommentPr = validZhPr.replace('## 提交前檢查清單', '## 提交前檢查清單\n\n<!-- 提交 PR 前請逐項確認已完成 -->');
+    const checklistCommentRes = runCli(cli, ['pr', '--lang', 'zh-TW'], checklistCommentPr);
+    assert.equal(checklistCommentRes.status, 1);
+    assert.equal(checklistCommentRes.json.valid, false);
+    assert.ok(checklistCommentRes.json.issues.some((i) => i.includes('殘留範本提示 HTML 註解')));
+
+    const customCommentPr = validZhPr.replace('## 修改目的', '## 修改目的\n\n<!-- 尚未刪除註解 -->');
+    const customCommentRes = runCli(cli, ['pr', '--lang', 'zh-TW'], customCommentPr);
+    assert.equal(customCommentRes.status, 0);
+    assert.equal(customCommentRes.json.valid, true);
+    assert.ok(customCommentRes.json.warnings.length > 0);
+
+    const anglePlaceholderPr = validZhPr.replace('支援 Remote Agents 規範檢查', '支援 <PR 標題> 與 <owner>');
+    const angleRes = runCli(cli, ['pr', '--lang', 'zh-TW'], anglePlaceholderPr);
+    assert.equal(angleRes.status, 1);
+    assert.ok(angleRes.json.issues.some((i) => i.includes('範本佔位符')));
+
+    const codeSpanPlaceholderPr = validZhPr.replace('支援 Remote Agents 規範檢查', '支援 `<owner>/<repo>` 格式');
+    const codeSpanRes = runCli(cli, ['pr', '--lang', 'zh-TW'], codeSpanPlaceholderPr);
+    assert.equal(codeSpanRes.status, 0);
+    assert.equal(codeSpanRes.json.valid, true);
+    assert.deepEqual(codeSpanRes.json.warnings, []);
 
     const validEnPr = `## Purpose
 
@@ -331,7 +362,10 @@ test('standalone validate-docs.js CLI works in both CJS and ESM directories for 
 
     const validBilingualPr = `## Purpose / 修改目的
 
-- Add remote spec / 新增遠端規範
+<!-- English -->
+- Add remote spec
+<!-- 繁體中文 -->
+- 新增遠端規範
 
 ## Summary of Changes / 變更摘要
 
@@ -357,6 +391,7 @@ test('standalone validate-docs.js CLI works in both CJS and ESM directories for 
     assert.equal(biPrRes.status, 0);
     assert.equal(biPrRes.json.valid, true);
     assert.equal(biPrRes.json.detectedLang, 'bilingual');
+    assert.deepEqual(biPrRes.json.warnings, []);
 
     // HTML 註解內的 [x] 不應被誤判為已勾選
     const uncheckedPrWithComment = `## 修改目的
@@ -483,6 +518,55 @@ test('standalone validate-docs.js CLI works in both CJS and ESM directories for 
     const asymRes = runCli(cli, ['release'], asymmetricRelease);
     assert.equal(asymRes.status, 1);
     assert.ok(asymRes.json.issues.some((i) => i.includes('必須對稱')));
+
+    const missingAuthorRelease = `### What's Changed
+
+#### English
+
+- **Feat:** Missing author attribution by @<GitHub帳號>
+
+#### 繁體中文
+
+- **新功能:** 缺少合法作者標註
+
+**Full Changelog**: https://github.com/AndyAWD/antigravity-github-flow/compare/<owner>/repo...v1.0.1`;
+    const missingAuthorRes = runCli(cli, ['release'], missingAuthorRelease);
+    assert.equal(missingAuthorRes.status, 1);
+    assert.ok(missingAuthorRes.json.issues.some((i) => i.includes('範本佔位符')));
+    assert.ok(missingAuthorRes.json.issues.some((i) => i.includes('有效作者標註')));
+
+    const mixedDashAndMissingRelease = `### What's Changed
+
+#### English
+
+- **Feat:** First item by @AndyAWD
+- **Fix:** Second item by @AndyAWD
+
+#### 繁體中文
+
+- **新功能:** 第一項使用破折號 — @AndyAWD
+- **修正:** 第二項缺少作者標註
+
+**Full Changelog**: https://github.com/AndyAWD/antigravity-github-flow/compare/v1.0.0...v1.0.1`;
+    const mixedRes = runCli(cli, ['release'], mixedDashAndMissingRelease);
+    assert.equal(mixedRes.status, 1);
+    assert.ok(mixedRes.json.issues.some((i) => i.includes('by @帳號')));
+    assert.ok(mixedRes.json.issues.some((i) => i.includes('有效作者標註')));
+
+    const codeSpanRelease = `### What's Changed
+
+#### English
+
+- **Fix:** Allow \`<owner>/<repo>\` inside inline code by @AndyAWD
+
+#### 繁體中文
+
+- **修正:** 允許行內程式碼出現 \`<owner>/<repo>\` by @AndyAWD
+
+**Full Changelog**: https://github.com/AndyAWD/antigravity-github-flow/compare/v1.0.0...v1.0.1`;
+    const codeSpanRelRes = runCli(cli, ['release'], codeSpanRelease);
+    assert.equal(codeSpanRelRes.status, 0);
+    assert.equal(codeSpanRelRes.json.valid, true);
 
     // --- leading --help / -h ---
     const helpRes = runCli(cli, ['--help'], '');
