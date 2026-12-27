@@ -75,12 +75,17 @@ export function validateReleaseNotesFormat(notes) {
     if (disallowDashAuthor && sectionLines.some((line) => /\s—\s@[A-Za-z0-9-]+/.test(line))) {
       issues.push(`${label} 區塊作者標註須統一使用 \`by @帳號\`，禁止使用 \`— @帳號\`。`);
     }
+
+    return validItems.length;
   };
+
+  let enValidCount = 0;
+  let zhValidCount = 0;
 
   if (enIdx !== -1) {
     const enEnd = zhIdx !== -1 && zhIdx > enIdx ? zhIdx : changelogIdx > enIdx ? changelogIdx : lines.length;
     const enLines = lines.slice(enIdx + 1, enEnd);
-    checkSectionBullets(
+    enValidCount = checkSectionBullets(
       enLines,
       '#### English',
       /^- \*\*(Feat|Fix|Refactor|Perf|Style|Test|Docs|Chore):\*\* .+$/,
@@ -92,13 +97,17 @@ export function validateReleaseNotesFormat(notes) {
   if (zhIdx !== -1) {
     const zhEnd = changelogIdx > zhIdx ? changelogIdx : lines.length;
     const zhLines = lines.slice(zhIdx + 1, zhEnd);
-    checkSectionBullets(
+    zhValidCount = checkSectionBullets(
       zhLines,
       '#### 繁體中文',
       /^- \*\*(新功能|修正|重構|效能|樣式|測試|文件|雜項):\*\* .+$/,
       /^- \*\*(新功能|修正|重構|效能|樣式|測試|文件|雜項):\*\* (feat|fix|refactor|perf|style|test|docs|chore)(\([^)]+\))?:/i,
       true
     );
+  }
+
+  if (enValidCount > 0 && zhValidCount > 0 && enValidCount !== zhValidCount) {
+    issues.push(`#### English（${enValidCount} 筆）與 #### 繁體中文（${zhValidCount} 筆）條目數量必須對稱。`);
   }
 
   return { valid: issues.length === 0, issues };
@@ -149,11 +158,13 @@ export function validateCommitMessageFormat(message) {
     issues.push('嚴格禁止使用 `Co-authored-by: Google Antigravity`，請改用 `Generated-by:` Trailer。');
   }
 
-  if (/\[目前模型名稱\]|\[思考等級\]|\{\{[A-Z0-9_]+\}\}/.test(normalized)) {
-    issues.push('Commit 訊息包含尚未替換的佔位符（例如 `[目前模型名稱]`、`[思考等級]` 或 `{{...}}`）。');
+  if (/\[目前模型名稱\]|\[思考等級\]|<(?:目前)?模型名稱>|<思考等級>|\{\{[A-Z0-9_]+\}\}/.test(normalized)) {
+    issues.push('Commit 訊息包含尚未替換的佔位符（例如 `<模型名稱>`、`<思考等級>`、`[目前模型名稱]`、`[思考等級]` 或 `{{...}}`）。');
   }
 
-  if (!/\n\n(?:[^\n]+\n)*Generated-by:\s+\S+/m.test(normalized)) {
+  const paragraphs = normalized.split(/\n{2,}/);
+  const lastParagraph = paragraphs.length >= 2 ? paragraphs[paragraphs.length - 1] : '';
+  if (!/^Generated-by:\s+\S+/m.test(lastParagraph)) {
     issues.push('結尾區塊缺少符合規範的 `Generated-by: <模型名稱> (<思考等級>)` Trailer（未註明時預設 `Generated-by: Google Antigravity`）。');
   }
 
@@ -253,6 +264,25 @@ export function validatePrBodyFormat(body, lang = 'auto') {
   for (let i = 1; i < headingPositions.length; i++) {
     if (headingPositions[i].idx <= headingPositions[i - 1].idx) {
       issues.push(`區塊順序錯誤：\`${headingPositions[i].heading}\` 必須位於 \`${headingPositions[i - 1].heading}\` 之後。`);
+    }
+  }
+
+  for (const contentHeading of requiredHeadings.slice(0, 2)) {
+    const contentIdx = lines.findIndex((line) => line.trim() === contentHeading);
+    if (contentIdx === -1) continue;
+    let contentEnd = lines.length;
+    for (let i = contentIdx + 1; i < lines.length; i++) {
+      if (/^##\s+/.test(lines[i].trim())) {
+        contentEnd = i;
+        break;
+      }
+    }
+    const sectionLines = lines.slice(contentIdx + 1, contentEnd);
+    const hasMeaningfulContent = sectionLines.some(
+      (line) => line.replace(/^\s*(?:[-*+]|\d+\.)\s*/, '').trim().length > 0
+    );
+    if (!hasMeaningfulContent) {
+      issues.push(`\`${contentHeading}\` 區塊不可留空，請填寫具體說明內容。`);
     }
   }
 
