@@ -64,12 +64,12 @@
 6. **僅留實際類別且雙語對稱**：只輸出本次發布實際包含的類別，且 `#### English` 與 `#### 繁體中文` 條目數量與語意必須對稱。
 7. **必含比對連結**：文末必須包含 `**Full Changelog**: https://github.com/...`，且全篇不得殘留 `{{...}}` 或 `<...>` 佔位符。
 
-## 5. 自我驗證
+## 5. 自我驗證與發布協作
 
-呈現或發布 Release 前，必須執行驗證腳本並確保 `valid: true`（結束碼 `0`）：
-
-```bash
-node scripts/validate-docs.mjs release --file /tmp/release-notes.md
-```
-
-唯有使用者明確要求非標準格式時，才可略過範本護欄。
+1. **前置檢查**：先依 [github-plugin-bridge.md](./github-plugin-bridge.md) 執行 `node scripts/validate-docs.js preflight --repo <工作區根目錄>` 確認官方 `github` 外掛登入狀態（未就緒走雙軌降級）。
+2. **格式驗證**：呈現或發布 Release 前，必須執行驗證腳本並確保 `valid: true`（結束碼 `0`）：
+   ```bash
+   node scripts/validate-docs.js release --file /tmp/release-notes.md
+   ```
+   唯有使用者明確要求非標準格式時，才可略過範本護欄。
+3. **預覽確認與寫入**：向使用者完整呈現目標標籤、標題、雙語發布說明與預計指令，取得明確確認後才呼叫官方 `gh release create <tag> --title "<title>" --notes-file /tmp/release-notes.md`（編輯既有發布改用 `gh release edit <tag> --notes-file /tmp/release-notes.md`），完成後回報 Release 網址。

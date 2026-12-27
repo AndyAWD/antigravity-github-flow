@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { chmodSync, cpSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -7,6 +7,7 @@ const MAX_FILES = 100;
 const MAX_TOTAL_BYTES = 2 * 1024 * 1024;
 const MAX_SKILL_BYTES = 24000;
 const MAX_SKILL_LINES = 500;
+const INLINE_MARKER = '/* __INLINED_DOCS_VALIDATORS__ */';
 const FORBIDDEN_PATTERNS = [
   { pattern: '../../templates/', reason: '不得殘留跨目錄範本路徑 ../../templates/' },
   { pattern: 'antigravity-github-flow_git', reason: '不得引用本地 MCP 伺服器命名空間 antigravity-github-flow_git' },
@@ -26,6 +27,22 @@ function listFilesRecursive(dirPath, baseDir = dirPath) {
   return results.sort((a, b) => (a.relPath < b.relPath ? -1 : a.relPath > b.relPath ? 1 : 0));
 }
 
+function inlineValidators(cliTemplate, validatorsSource) {
+  if (!cliTemplate.includes(INLINE_MARKER)) {
+    throw new Error(`Missing inline marker "${INLINE_MARKER}" in validate-docs.js template.`);
+  }
+  if (/^\s*import\s+/m.test(validatorsSource)) {
+    throw new Error('scripts/shared/docs-validators.mjs must remain dependency-free without top-level imports.');
+  }
+  const strippedValidators = validatorsSource
+    .replace(/^\s*export\s+(?=(?:async\s+)?function\b|const\b|let\b|var\b|class\b)/gm, '')
+    .trim();
+  if (/^\s*export\s+/m.test(strippedValidators)) {
+    throw new Error('Unexpected export statement left in docs-validators.mjs after stripping.');
+  }
+  return cliTemplate.replace(INLINE_MARKER, () => strippedValidators);
+}
+
 /**
  * 將 remote-skill 來源、根目錄 templates/*.md 與共用驗證器組裝成自包含的 Remote Agents 技能資料夾。
  */
@@ -40,7 +57,7 @@ export function buildRemoteSkill({ rootDir, outDir } = {}) {
   const sourceSkillDir = path.join(resolvedRoot, 'remote-skill', 'github-flow-docs-spec');
   const sourceRefsDir = path.join(sourceSkillDir, 'references');
   const sourceTemplatesDir = path.join(resolvedRoot, 'templates');
-  const sourceValidateCli = path.join(sourceSkillDir, 'scripts', 'validate-docs.mjs');
+  const sourceValidateCli = path.join(sourceSkillDir, 'scripts', 'validate-docs.js');
   const sourceValidators = path.join(resolvedRoot, 'scripts', 'shared', 'docs-validators.mjs');
 
   const outRefsDir = path.join(resolvedOut, 'references');
@@ -64,8 +81,12 @@ export function buildRemoteSkill({ rootDir, outDir } = {}) {
     }
   }
 
-  cpSync(sourceValidateCli, path.join(outScriptsDir, 'validate-docs.mjs'));
-  cpSync(sourceValidators, path.join(outScriptsDir, 'docs-validators.mjs'));
+  const cliTemplate = readFileSync(sourceValidateCli, 'utf8');
+  const validatorsSource = readFileSync(sourceValidators, 'utf8');
+  const bundledCli = inlineValidators(cliTemplate, validatorsSource);
+  const outCliPath = path.join(outScriptsDir, 'validate-docs.js');
+  writeFileSync(outCliPath, bundledCli, 'utf8');
+  chmodSync(outCliPath, 0o755);
 
   const files = listFilesRecursive(resolvedOut);
   const fileCount = files.length;
@@ -91,7 +112,10 @@ export function buildRemoteSkill({ rootDir, outDir } = {}) {
   }
 
   for (const file of files) {
-    if (file.relPath.endsWith('.md') || file.relPath.endsWith('.mjs')) {
+    if (file.relPath.endsWith('.mjs')) {
+      throw new Error(`Bundle must not contain .mjs files for remote upload compatibility: ${file.relPath}`);
+    }
+    if (file.relPath.endsWith('.md') || file.relPath.endsWith('.js')) {
       const content = readFileSync(file.fullPath, 'utf8');
       for (const { pattern, reason } of FORBIDDEN_PATTERNS) {
         if (content.includes(pattern)) {
@@ -99,6 +123,14 @@ export function buildRemoteSkill({ rootDir, outDir } = {}) {
         }
       }
     }
+  }
+
+  const builtCliContent = readFileSync(outCliPath, 'utf8');
+  if (builtCliContent.includes(INLINE_MARKER)) {
+    throw new Error('Built validate-docs.js still contains unresolved inline marker.');
+  }
+  if (/^\s*(?:import|export)\s+/m.test(builtCliContent) || /\brequire\s*\(/.test(builtCliContent)) {
+    throw new Error('Built validate-docs.js must remain dual-mode compatible without static import/export/require.');
   }
 
   return {
