@@ -66,7 +66,7 @@ description: "依照慣例式提交（Conventional Commits）v1.0.0 規範自動
 
 1. **若存在未追蹤檔案**：在**同一個回覆回合（Same Turn）**內先輸出可點擊的 Markdown 表格（`[相對路徑](file:///完整絕對路徑)` | `類型` | `功能說明`），並**立即平行呼叫 `ask_question` 工具**，嚴禁輸出表格後就結束回合等待使用者輸入「繼續」。
 2. 將本次需要使用者決策的項目**合併在同一次 `ask_question` 的 `questions` 陣列中**（僅納入實際需要確認的題目；若皆無需確認則直接進入階段三）：
-   - **題目 A（僅當當前在 `main` 或 `master` 分支時加入）**：
+   - **題目 A（僅當當前在 `main` 或 `master` 分支且 `hasHeadCommit === true` 時加入；若 `!hasHeadCommit` 尚無初始提交，必須直接在 `main` 主分支建立初始提交以確立主幹，跳過題目 A）**：
      - `question`: `"目前在 main 主分支上，請問您希望如何處理這次的提交？"`
      - `options`: `["從 main 切出新分支進行提交（如 feature/*, fix/* 等）", "直接提交到 main 主分支", "取消目前操作"]`
      - `is_multi_select`: `false`
