@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -10,17 +20,36 @@ import { buildRemoteSkill } from '../scripts/build-remote-skill.mjs';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
 
-function runCli(scriptPath, args, input) {
+function runCli(scriptPath, args, input, options = {}) {
   const res = spawnSync(process.execPath, [scriptPath, ...args], {
-    cwd: os.tmpdir(),
+    cwd: options.cwd || os.tmpdir(),
     encoding: 'utf8',
     input,
+    env: options.env || process.env,
   });
   let parsed = null;
   if (res.stdout && res.stdout.trim().startsWith('{')) {
     parsed = JSON.parse(res.stdout);
   }
   return { status: res.status, stdout: res.stdout, stderr: res.stderr, json: parsed };
+}
+
+function writeExecutableScript(filePath, jsBody) {
+  writeFileSync(filePath, `#!${process.execPath}\n${jsBody}\n`, 'utf8');
+  chmodSync(filePath, 0o755);
+}
+
+function createSystemGitPath(binDir) {
+  const dirs = [binDir];
+  const pathDirs = (process.env.PATH || '').split(path.delimiter).filter(Boolean);
+  const gitNames = process.platform === 'win32' ? ['git.exe', 'git.cmd', 'git'] : ['git'];
+  for (const dir of pathDirs) {
+    if (gitNames.some((name) => existsSync(path.join(dir, name)))) {
+      if (!dirs.includes(dir)) dirs.push(dir);
+      break;
+    }
+  }
+  return dirs.join(path.delimiter);
 }
 
 function parseFrontmatter(markdown) {
@@ -56,7 +85,7 @@ function extractRelativeMarkdownLinks(markdown) {
   return links;
 }
 
-test('buildRemoteSkill produces a self-contained bundle synced with root templates', () => {
+test('buildRemoteSkill produces a self-contained single-script .js bundle synced with root templates', () => {
   const tmpRoot = mkdtempSync(path.join(os.tmpdir(), 'agf-remote-build-'));
   const outDir = path.join(tmpRoot, 'github-flow-docs-spec');
   try {
@@ -79,13 +108,14 @@ test('buildRemoteSkill produces a self-contained bundle synced with root templat
       'references/README.template.md',
       'references/README.zh-TW.template.md',
       'references/RELEASE.template.md',
+      'references/github-plugin-bridge.md',
       'references/pr-spec.md',
       'references/readme-spec.md',
       'references/release-spec.md',
-      'scripts/docs-validators.mjs',
-      'scripts/validate-docs.mjs',
+      'scripts/validate-docs.js',
     ];
     assert.deepEqual(summary.files, expectedFiles);
+    assert.equal(summary.files.some((f) => f.endsWith('.mjs')), false);
 
     for (const tpl of templateFiles) {
       const src = readFileSync(path.join(ROOT_DIR, 'templates', tpl));
@@ -93,9 +123,10 @@ test('buildRemoteSkill produces a self-contained bundle synced with root templat
       assert.ok(src.equals(dst), `Template ${tpl} must match byte-for-byte in built bundle`);
     }
 
-    const srcValidators = readFileSync(path.join(ROOT_DIR, 'scripts', 'shared', 'docs-validators.mjs'));
-    const dstValidators = readFileSync(path.join(outDir, 'scripts', 'docs-validators.mjs'));
-    assert.ok(srcValidators.equals(dstValidators), 'docs-validators.mjs must match byte-for-byte in built bundle');
+    const builtCli = readFileSync(path.join(outDir, 'scripts', 'validate-docs.js'), 'utf8');
+    assert.doesNotMatch(builtCli, /__INLINED_DOCS_VALIDATORS__/);
+    assert.doesNotMatch(builtCli, /^\s*(?:import|export)\s+/m);
+    assert.doesNotMatch(builtCli, /\brequire\s*\(/);
   } finally {
     rmSync(tmpRoot, { recursive: true, force: true });
   }
@@ -122,6 +153,7 @@ test('built remote skill satisfies frontmatter, relative links, and plugin isola
         /antigravity-github-flow_git/,
         `${relPath} must not reference local MCP server namespace`
       );
+      assert.doesNotMatch(content, /validate-docs\.mjs/, `${relPath} must reference validate-docs.js instead of .mjs`);
 
       if (relPath === 'SKILL.md' || relPath.startsWith('references/')) {
         const links = extractRelativeMarkdownLinks(content);
@@ -147,24 +179,40 @@ test('built remote skill satisfies frontmatter, relative links, and plugin isola
   }
 });
 
-test('standalone validate-docs.mjs CLI works from external cwd for commit, pr, and release modes', () => {
+test('standalone validate-docs.js CLI works in both CJS and ESM directories for commit, pr, and release modes', () => {
   const tmpRoot = mkdtempSync(path.join(os.tmpdir(), 'agf-remote-cli-'));
   const outDir = path.join(tmpRoot, 'github-flow-docs-spec');
+  const esmDir = path.join(tmpRoot, 'esm-host');
   try {
     buildRemoteSkill({ rootDir: ROOT_DIR, outDir });
-    const cli = path.join(outDir, 'scripts', 'validate-docs.mjs');
+    const cli = path.join(outDir, 'scripts', 'validate-docs.js');
 
-    // --- commit mode ---
+    // --- ESM host ("type": "module") compatibility check ---
+    mkdirSync(esmDir, { recursive: true });
+    writeFileSync(path.join(esmDir, 'package.json'), JSON.stringify({ name: 'esm-host', type: 'module' }), 'utf8');
+    const esmCli = path.join(esmDir, 'validate-docs.js');
+    cpSync(cli, esmCli);
+    const esmRes = runCli(
+      esmCli,
+      ['commit', '--text', 'feat(remote): 支援雙模執行\n\nGenerated-by: Google Antigravity'],
+      undefined,
+      { cwd: esmDir }
+    );
+    assert.equal(esmRes.status, 0);
+    assert.equal(esmRes.json.valid, true);
+
+    // --- commit mode (no package.json / CJS default) ---
     const validCommit = runCli(cli, ['commit'], 'feat(remote): 新增遠端規範技能\n\nGenerated-by: Gemini Neon (High)\n');
     assert.equal(validCommit.status, 0);
     assert.equal(validCommit.json.valid, true);
     assert.deepEqual(validCommit.json.issues, []);
     assert.deepEqual(validCommit.json.warnings, []);
 
-    const validReleaseBump = runCli(
-      cli,
-      ['commit', '--text', 'chore(release): bump version to v1.2.0\n\nGenerated-by: Google Antigravity']
-    );
+    const validReleaseBump = runCli(cli, [
+      'commit',
+      '--text',
+      'chore(release): bump version to v1.2.0\n\nGenerated-by: Google Antigravity',
+    ]);
     assert.equal(validReleaseBump.status, 0);
     assert.equal(validReleaseBump.json.valid, true);
     assert.deepEqual(validReleaseBump.json.warnings, []);
@@ -193,6 +241,22 @@ test('standalone validate-docs.mjs CLI works from external cwd for commit, pr, a
     );
     assert.equal(badCommitPlaceholder.status, 1);
     assert.ok(badCommitPlaceholder.json.issues.some((i) => i.includes('佔位符')));
+
+    const badCommitAnglePlaceholder = runCli(
+      cli,
+      ['commit'],
+      'docs: 補充說明\n\nGenerated-by: <模型名稱> (<思考等級>)'
+    );
+    assert.equal(badCommitAnglePlaceholder.status, 1);
+    assert.ok(badCommitAnglePlaceholder.json.issues.some((i) => i.includes('佔位符')));
+
+    const badCommitMidBodyTrailer = runCli(
+      cli,
+      ['commit'],
+      'fix: 修正問題\n\nGenerated-by: Google Antigravity\n\n補充說明段落放在簽名之後'
+    );
+    assert.equal(badCommitMidBodyTrailer.status, 1);
+    assert.ok(badCommitMidBodyTrailer.json.issues.some((i) => i.includes('Generated-by')));
 
     const englishCommitWarning = runCli(cli, ['commit'], 'fix(api): handle timeout\n\nGenerated-by: Google Antigravity');
     assert.equal(englishCommitWarning.status, 0);
@@ -320,6 +384,34 @@ test('standalone validate-docs.mjs CLI works from external cwd for commit, pr, a
     assert.ok(badPrRes.json.issues.some((i) => i.includes('佔位符')));
     assert.ok(badPrRes.json.issues.some((i) => i.includes('受影響元件')));
 
+    const emptySectionsPr = `## 修改目的
+
+- 
+
+## 變更摘要
+
+- 
+
+## 變更類型
+
+- [x] 新功能 (Feature)
+
+## 受影響元件
+
+- [x] 技能定義 (Skills)
+
+## 測試與驗證
+
+- 無
+
+## 提交前檢查清單
+
+- [x] 檢查`;
+    const emptySecRes = runCli(cli, ['pr', '--lang', 'zh-TW'], emptySectionsPr);
+    assert.equal(emptySecRes.status, 1);
+    assert.ok(emptySecRes.json.issues.some((i) => i.includes('修改目的') && i.includes('不可留空')));
+    assert.ok(emptySecRes.json.issues.some((i) => i.includes('變更摘要') && i.includes('不可留空')));
+
     // --- release mode ---
     const validReleaseCompare = `### What's Changed
 
@@ -376,10 +468,231 @@ test('standalone validate-docs.mjs CLI works from external cwd for commit, pr, a
     assert.ok(badRelRes.json.issues.some((i) => i.includes('Emoji')));
     assert.ok(badRelRes.json.issues.some((i) => i.includes('佔位符')));
 
+    const asymmetricRelease = `### What's Changed
+
+#### English
+
+- **Feat:** Add first item by @AndyAWD
+- **Fix:** Add second item by @AndyAWD
+
+#### 繁體中文
+
+- **新功能:** 僅有一項中文摘要 by @AndyAWD
+
+**Full Changelog**: https://github.com/AndyAWD/antigravity-github-flow/compare/v0.1.0...v0.2.0`;
+    const asymRes = runCli(cli, ['release'], asymmetricRelease);
+    assert.equal(asymRes.status, 1);
+    assert.ok(asymRes.json.issues.some((i) => i.includes('必須對稱')));
+
+    // --- leading --help / -h ---
+    const helpRes = runCli(cli, ['--help'], '');
+    assert.equal(helpRes.status, 0);
+    assert.match(helpRes.stdout, /Usage:/);
+
+    const shortHelpRes = runCli(cli, ['-h'], '');
+    assert.equal(shortHelpRes.status, 0);
+    assert.match(shortHelpRes.stdout, /Usage:/);
+
+    // --- unbuilt source script guardrail ---
+    const sourceCli = path.join(ROOT_DIR, 'remote-skill', 'github-flow-docs-spec', 'scripts', 'validate-docs.js');
+    const unbuiltRes = runCli(sourceCli, ['commit'], 'feat: 測試未建置防呆\n\nGenerated-by: Google Antigravity');
+    assert.equal(unbuiltRes.status, 1);
+    assert.match(unbuiltRes.stderr, /npm run build:remote-skill/);
+    assert.doesNotMatch(unbuiltRes.stderr, /ReferenceError/);
+
     // --- invalid mode ---
     const badMode = runCli(cli, ['unknown'], '');
     assert.equal(badMode.status, 1);
     assert.match(badMode.stderr, /Unsupported mode/);
+  } finally {
+    rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('validate-docs.js preflight detects remote/local environments, 403 fallback, repo state, and never leaks tokens', () => {
+  const tmpRoot = mkdtempSync(path.join(os.tmpdir(), 'agf-remote-preflight-'));
+  const outDir = path.join(tmpRoot, 'github-flow-docs-spec');
+  const binDir = path.join(tmpRoot, 'bin');
+  const fakeOfficialGh = path.join(binDir, 'official-gh');
+  const fakeProxy = path.join(binDir, 'agy-plugin-proxy');
+  const fakeBareGh = path.join(binDir, 'gh');
+  const missingOfficialGh = path.join(tmpRoot, 'nonexistent-official-gh');
+  const repoDir = path.join(tmpRoot, 'repo');
+  const leakedToken = 'secret_test_token_do_not_leak';
+
+  mkdirSync(binDir, { recursive: true });
+  mkdirSync(repoDir, { recursive: true });
+
+  const mockGhBody = `
+const args = process.argv.slice(2);
+const scenario = process.env.MOCK_GH_SCENARIO || 'status-ok';
+if (args[0] === 'auth' && args[1] === 'status') {
+  if (scenario === 'status-ok') {
+    process.stdout.write('github.com\\n  ✓ Logged in to github.com account AndyAWD (GH_TOKEN)\\n');
+    process.exit(0);
+  }
+  if (scenario === 'status-403-api-ok') {
+    process.stderr.write('HTTP 403: token is invalid\\n');
+    process.exit(1);
+  }
+  process.stderr.write('You are not logged into any GitHub hosts.\\n');
+  process.exit(1);
+}
+if (args[0] === 'api' && args[1] === 'user') {
+  if (scenario === 'status-403-api-ok' || scenario === 'status-ok') {
+    process.stdout.write('AndyAWD\\n');
+    process.exit(0);
+  }
+  process.stderr.write('HTTP 401: Bad credentials\\n');
+  process.exit(1);
+}
+process.exit(1);
+`;
+
+  try {
+    buildRemoteSkill({ rootDir: ROOT_DIR, outDir });
+    const cli = path.join(outDir, 'scripts', 'validate-docs.js');
+    const safePath = createSystemGitPath(binDir);
+
+    writeExecutableScript(fakeOfficialGh, mockGhBody);
+    writeExecutableScript(fakeProxy, 'process.exit(0);');
+    writeExecutableScript(fakeBareGh, mockGhBody);
+
+    const baseEnv = {
+      HOME: tmpRoot,
+      PATH: safePath,
+      GH_TOKEN: leakedToken,
+      GITHUB_TOKEN: leakedToken,
+    };
+
+    // Scenario A: Remote Agent + official launcher + gh auth status OK
+    const resA = runCli(cli, ['preflight'], undefined, {
+      env: { ...baseEnv, AGF_REMOTE_GH_PATH: fakeOfficialGh, MOCK_GH_SCENARIO: 'status-ok' },
+    });
+    assert.equal(resA.status, 0);
+    assert.equal(resA.json.environment, 'remote-agent');
+    assert.equal(resA.json.isRemoteAgent, true);
+    assert.equal(resA.json.proxyDetected, true);
+    assert.equal(resA.json.usingOfficialLauncher, true);
+    assert.equal(resA.json.authenticated, true);
+    assert.equal(resA.json.authMethod, 'gh-auth-status');
+    assert.equal(resA.json.login, 'AndyAWD');
+    assert.equal(resA.json.readyForGitHubWrites, true);
+    assert.equal(resA.json.nextAction, 'ready');
+    assert.equal(resA.stdout.includes(leakedToken), false);
+    assert.equal(resA.stderr.includes(leakedToken), false);
+
+    // Scenario B: Remote Agent + gh auth status returns HTTP 403, fallback to gh api user succeeds
+    const resB = runCli(cli, ['preflight'], undefined, {
+      env: { ...baseEnv, AGF_REMOTE_GH_PATH: fakeOfficialGh, MOCK_GH_SCENARIO: 'status-403-api-ok' },
+    });
+    assert.equal(resB.status, 0);
+    assert.equal(resB.json.authenticated, true);
+    assert.equal(resB.json.authMethod, 'gh-api-user');
+    assert.equal(resB.json.login, 'AndyAWD');
+    assert.equal(resB.json.readyForGitHubWrites, true);
+    assert.equal(resB.json.nextAction, 'ready');
+    assert.equal(resB.stdout.includes(leakedToken), false);
+
+    // Scenario C: Remote Agent + official launcher present but unauthenticated
+    const resC = runCli(cli, ['preflight'], undefined, {
+      env: { ...baseEnv, AGF_REMOTE_GH_PATH: fakeOfficialGh, MOCK_GH_SCENARIO: 'unauth' },
+    });
+    assert.equal(resC.status, 0);
+    assert.equal(resC.json.usingOfficialLauncher, true);
+    assert.equal(resC.json.authenticated, false);
+    assert.equal(resC.json.authMethod, 'none');
+    assert.equal(resC.json.readyForGitHubWrites, false);
+    assert.equal(resC.json.nextAction, 'connect-github-plugin');
+    assert.equal(resC.stdout.includes(leakedToken), false);
+    assert.equal(resC.stderr.includes(leakedToken), false);
+
+    // Scenario D: Remote Agent (agy-plugin-proxy present) but official launcher missing, only bare gh on PATH
+    const resD = runCli(cli, ['preflight'], undefined, {
+      env: { ...baseEnv, AGF_REMOTE_GH_PATH: missingOfficialGh, MOCK_GH_SCENARIO: 'status-ok' },
+    });
+    assert.equal(resD.status, 0);
+    assert.equal(resD.json.environment, 'remote-agent');
+    assert.equal(resD.json.proxyDetected, true);
+    assert.equal(resD.json.usingOfficialLauncher, false);
+    assert.equal(resD.json.ghInstalled, false);
+    assert.equal(resD.json.readyForGitHubWrites, false);
+    assert.equal(resD.json.nextAction, 'install-github-plugin');
+
+    // Scenario E: Local (non-remote) environment
+    const localBinDir = path.join(tmpRoot, 'local-bin');
+    mkdirSync(localBinDir, { recursive: true });
+    writeExecutableScript(path.join(localBinDir, 'gh'), mockGhBody);
+    const localPath = createSystemGitPath(localBinDir);
+    const resE = runCli(cli, ['preflight'], undefined, {
+      env: {
+        HOME: tmpRoot,
+        PATH: localPath,
+        AGF_REMOTE_GH_PATH: missingOfficialGh,
+        MOCK_GH_SCENARIO: 'status-ok',
+      },
+    });
+    assert.equal(resE.status, 0);
+    assert.equal(resE.json.environment, 'local');
+    assert.equal(resE.json.isRemoteAgent, false);
+    assert.equal(resE.json.usingOfficialLauncher, false);
+    assert.equal(resE.json.readyForGitHubWrites, true);
+    assert.equal(resE.json.nextAction, 'ready-local');
+    assert.match(resE.json.localHint, /antigravity-github-flow/);
+
+    // Scenario F: --repo inspection on main vs feature branch, dirty state, token sanitization, and git identity
+    execFileSync('git', ['init', '-b', 'main', repoDir], { encoding: 'utf8' });
+    execFileSync(
+      'git',
+      ['-C', repoDir, 'remote', 'add', 'origin', 'https://x-access-token:ghs_super_secret@github.com/AndyAWD/demo.git'],
+      { encoding: 'utf8' }
+    );
+
+    const repoNoIdRes = runCli(cli, ['preflight', '--repo', repoDir], undefined, {
+      env: { ...baseEnv, AGF_REMOTE_GH_PATH: fakeOfficialGh, MOCK_GH_SCENARIO: 'status-ok' },
+    });
+    assert.equal(repoNoIdRes.status, 0);
+    assert.equal(repoNoIdRes.json.repo.isRepo, true);
+    assert.equal(repoNoIdRes.json.repo.currentBranch, 'main');
+    assert.equal(repoNoIdRes.json.repo.isProtectedBranch, true);
+    assert.equal(repoNoIdRes.json.repo.gitIdentityConfigured, false);
+    assert.equal(repoNoIdRes.json.repo.originUrl, 'https://github.com/AndyAWD/demo.git');
+    assert.equal(repoNoIdRes.stdout.includes('ghs_super_secret'), false);
+    assert.equal(repoNoIdRes.stderr.includes('ghs_super_secret'), false);
+    assert.match(repoNoIdRes.json.repo.identityNote, /user\.name/);
+
+    // Unauthenticated remote agent should NOT emit identityNote
+    const repoUnauthRes = runCli(cli, ['preflight', '--repo', repoDir], undefined, {
+      env: { ...baseEnv, AGF_REMOTE_GH_PATH: fakeOfficialGh, MOCK_GH_SCENARIO: 'unauth' },
+    });
+    assert.equal(repoUnauthRes.status, 0);
+    assert.equal(repoUnauthRes.json.authenticated, false);
+    assert.equal(repoUnauthRes.json.repo.identityNote, undefined);
+
+    execFileSync('git', ['-C', repoDir, 'config', 'user.name', 'Test User'], { encoding: 'utf8' });
+    execFileSync('git', ['-C', repoDir, 'config', 'user.email', 'test@example.com'], { encoding: 'utf8' });
+    writeFileSync(path.join(repoDir, 'README.md'), '# Demo\n', 'utf8');
+    execFileSync('git', ['-C', repoDir, 'add', 'README.md'], { encoding: 'utf8' });
+    execFileSync('git', ['-C', repoDir, 'commit', '-m', 'chore: init'], { encoding: 'utf8' });
+    execFileSync('git', ['-C', repoDir, 'checkout', '-b', 'feature/test'], { encoding: 'utf8' });
+    writeFileSync(path.join(repoDir, 'README.md'), '# Dirty\n', 'utf8');
+
+    const repoFeatureRes = runCli(cli, ['preflight', '--repo', repoDir], undefined, {
+      env: { ...baseEnv, AGF_REMOTE_GH_PATH: fakeOfficialGh, MOCK_GH_SCENARIO: 'status-ok' },
+    });
+    assert.equal(repoFeatureRes.status, 0);
+    assert.equal(repoFeatureRes.json.repo.currentBranch, 'feature/test');
+    assert.equal(repoFeatureRes.json.repo.isProtectedBranch, false);
+    assert.equal(repoFeatureRes.json.repo.hasTrackedChanges, true);
+    assert.equal(repoFeatureRes.json.repo.gitIdentityConfigured, true);
+    assert.equal(repoFeatureRes.json.repo.originUrl, 'https://github.com/AndyAWD/demo.git');
+
+    // Invalid --repo path exits 1
+    const badRepoRes = runCli(cli, ['preflight', '--repo', path.join(tmpRoot, 'does-not-exist')], undefined, {
+      env: { ...baseEnv, AGF_REMOTE_GH_PATH: fakeOfficialGh },
+    });
+    assert.equal(badRepoRes.status, 1);
+    assert.match(badRepoRes.stderr, /Invalid --repo path/);
   } finally {
     rmSync(tmpRoot, { recursive: true, force: true });
   }
