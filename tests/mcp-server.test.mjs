@@ -329,6 +329,39 @@ test('validateReleaseNotesFormat: accepts standard templates and rejects non-com
 
   assert.deepEqual(validateReleaseNotesFormat(validInitialNotes), { valid: true, issues: [] });
 
+  const missingAuthorAndPlaceholders = `### What's Changed
+
+#### English
+
+- **Feat:** <英文功能摘要>
+- **Fix:** Add guard without author by @<GitHub帳號>
+
+#### 繁體中文
+
+- **新功能:** 新增驗證器
+- **修正:** 加入防呆 by @AndyAWD
+
+**Full Changelog**: https://github.com/AndyAWD/antigravity-github-flow/compare/<owner>...v1.0.1`;
+
+  const gapRes = validateReleaseNotesFormat(missingAuthorAndPlaceholders);
+  assert.equal(gapRes.valid, false);
+  assert.ok(gapRes.issues.some((i) => i.includes('範本佔位符')));
+  assert.ok(gapRes.issues.some((i) => i.includes('有效作者標註')));
+
+  const validCodeSpanGenerics = `### What's Changed
+
+#### English
+
+- **Fix:** Handle \`Record<string, unknown>\` and \`<owner>/<repo>\` formatting by @AndyAWD
+
+#### 繁體中文
+
+- **修正:** 處理 \`Record<string, unknown>\` 與 \`<owner>/<repo>\` 格式 by @AndyAWD
+
+**Full Changelog**: https://github.com/AndyAWD/antigravity-github-flow/compare/v1.0.0...v1.0.1`;
+
+  assert.deepEqual(validateReleaseNotesFormat(validCodeSpanGenerics), { valid: true, issues: [] });
+
   const nonCompliantHydrogenNotes = `## What's Changed (English)
 
 **Feat:**
