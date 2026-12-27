@@ -150,3 +150,21 @@ test('plugin complies with Antigravity agent tools, native hooks.json discovery,
     assert.ok(fullName.length <= 64, `MCP tool name exceeds 64 chars (${fullName.length}): ${fullName}`);
   }
 });
+
+test('github-flow-auto-next covers full state-machine guards and required tool parameters', () => {
+  const autoNext = readSkill('github-flow-auto-next');
+  const requiredTokens = [
+    '!isRepo',
+    '!hasHeadCommit',
+    '!hasDefaultBranch',
+    'aheadOfDefault',
+    'headIsTagged',
+    'gh_release',
+    'headMatchesPr',
+    'sourceBranch',
+    'git_branch_guard',
+  ];
+  for (const token of requiredTokens) {
+    assert.ok(autoNext.includes(token), `github-flow-auto-next/SKILL.md must include: ${token}`);
+  }
+});

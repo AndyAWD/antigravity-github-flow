@@ -723,3 +723,320 @@ test('Read-only MCP tools never rewrite .git/index or leave .git/index.lock behi
     rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('Auto-next state machine edge cases in git_repo_status, git_init, git_pull(abort), and gh view', async () => {
+  const tmpRoot = mkdtempSync(path.join(os.tmpdir(), 'agf-autonext-edge-'));
+  const binDir = path.join(tmpRoot, 'bin');
+  const logFile = path.join(tmpRoot, 'gh-edge.json');
+  const repoDir = path.join(tmpRoot, 'repo');
+  const noMainDir = path.join(tmpRoot, 'no-main');
+  const nonRepoDir = path.join(tmpRoot, 'not-a-repo');
+  const unbornDir = path.join(tmpRoot, 'unborn-staged');
+  const customRemoteDir = path.join(tmpRoot, 'custom-upstream.git');
+  const customSeedDir = path.join(tmpRoot, 'custom-seed');
+  const customClientDir = path.join(tmpRoot, 'custom-client');
+
+  mkdirSync(binDir, { recursive: true });
+  mkdirSync(repoDir, { recursive: true });
+  mkdirSync(noMainDir, { recursive: true });
+  mkdirSync(nonRepoDir, { recursive: true });
+  mkdirSync(unbornDir, { recursive: true });
+  mkdirSync(customSeedDir, { recursive: true });
+  mkdirSync(customClientDir, { recursive: true });
+  writeFileSync(logFile, '[]', 'utf8');
+
+  const fakeGhPath = path.join(binDir, 'gh');
+  const fakeGhScript = `#!${process.execPath}
+const args = process.argv.slice(2);
+const scenario = process.env.MOCK_GH_EDGE || 'pr-open';
+if (args[0] === 'pr' && args[1] === 'view') {
+  if (scenario === 'pr-merged-match') {
+    process.stdout.write(JSON.stringify({
+      state: 'MERGED',
+      url: 'https://github.com/AndyAWD/demo/pull/1',
+      number: 1,
+      title: 'Merged PR',
+      headRefOid: process.env.MOCK_PR_HEAD_OID || '',
+    }));
+    process.exit(0);
+  }
+  if (scenario === 'pr-merged-stale') {
+    process.stdout.write(JSON.stringify({
+      state: 'MERGED',
+      url: 'https://github.com/AndyAWD/demo/pull/2',
+      number: 2,
+      title: 'Old Merged PR',
+      headRefOid: '0000000000000000000000000000000000000000',
+    }));
+    process.exit(0);
+  }
+  if (scenario === 'not-found') {
+    process.stderr.write('no pull requests found for branch "feature/x"\\n');
+    process.exit(1);
+  }
+  if (scenario === 'not-auth') {
+    process.stderr.write('To get started with GitHub CLI, please run:  gh auth login\\n');
+    process.exit(1);
+  }
+  if (scenario === 'not-github') {
+    process.stderr.write('none of the git remotes configured for this repository point to a known GitHub host\\n');
+    process.exit(1);
+  }
+  if (scenario === 'repo-404') {
+    process.stderr.write('HTTP 404: Not Found (https://api.github.com/repos/AndyAWD/private)\\n');
+    process.exit(1);
+  }
+}
+if (args[0] === 'release' && args[1] === 'view') {
+  if (scenario === 'release-not-found') {
+    process.stderr.write('release not found\\n');
+    process.exit(1);
+  }
+  if (scenario === 'repo-404') {
+    process.stderr.write('HTTP 404: Not Found (https://api.github.com/repos/AndyAWD/private)\\n');
+    process.exit(1);
+  }
+}
+process.stderr.write('unexpected mock call\\n');
+process.exit(1);
+`;
+  writeFileSync(fakeGhPath, fakeGhScript, 'utf8');
+  chmodSync(fakeGhPath, 0o755);
+
+  const client = new McpTestClient(false, {
+    PATH: `${binDir}:${process.env.PATH || ''}`,
+    AGF_MOCK_GH_LOG: logFile,
+  });
+
+  try {
+    await client.request('initialize', { protocolVersion: '2025-03-26', capabilities: {} });
+    client.notify('notifications/initialized', {});
+
+    // 0. Non-repo defaults
+    const nonRepoStatus = await client.callTool('git_repo_status', { repoPath: nonRepoDir });
+    assert.equal(nonRepoStatus.data.isRepo, false);
+    assert.equal(nonRepoStatus.data.hasDefaultBranch, false);
+    assert.equal(nonRepoStatus.data.hasHeadCommit, false);
+    assert.equal(nonRepoStatus.data.hasUnresolvedConflicts, false);
+    assert.equal(nonRepoStatus.data.inProgressOperation, null);
+
+    // 1. Setup main repo
+    execFileSync('git', ['init', '-b', 'main', repoDir], { encoding: 'utf8' });
+    git(repoDir, ['config', 'user.name', 'Test User']);
+    git(repoDir, ['config', 'user.email', 'test@example.com']);
+    writeFileSync(path.join(repoDir, 'app.txt'), 'line1\n', 'utf8');
+    git(repoDir, ['add', 'app.txt']);
+    git(repoDir, ['commit', '-m', 'chore: init']);
+
+    // 2. Fresh 0-commit branch (both at main tip and after main advances)
+    git(repoDir, ['checkout', '-b', 'feature/empty-fresh']);
+    let st = await client.callTool('git_repo_status', { repoPath: repoDir });
+    assert.equal(st.data.isMergedIntoDefault, false);
+    assert.equal(st.data.aheadOfDefault, 0);
+    assert.equal(st.data.behindDefault, 0);
+
+    git(repoDir, ['checkout', 'main']);
+    writeFileSync(path.join(repoDir, 'main-only.txt'), 'main advance\n', 'utf8');
+    git(repoDir, ['add', 'main-only.txt']);
+    git(repoDir, ['commit', '-m', 'chore: advance main']);
+
+    git(repoDir, ['checkout', 'feature/empty-fresh']);
+    st = await client.callTool('git_repo_status', { repoPath: repoDir });
+    assert.equal(st.data.isMergedIntoDefault, false, '0-commit branch behind main must not be marked merged');
+    assert.equal(st.data.aheadOfDefault, 0);
+    assert.equal(st.data.behindDefault, 1);
+
+    // 2b. Fast-forwarding an empty branch onto main must not mark it as merged
+    git(repoDir, ['merge', '--ff-only', 'main']);
+    st = await client.callTool('git_repo_status', { repoPath: repoDir });
+    assert.equal(st.data.isMergedIntoDefault, false, 'empty branch synced via ff-only main must not be marked merged');
+    assert.equal(st.data.aheadOfDefault, 0);
+    assert.equal(st.data.behindDefault, 0);
+
+    // 2c. Branch reset back to main after making commits must not be marked merged
+    git(repoDir, ['checkout', '-b', 'feature/reset-back', 'main']);
+    writeFileSync(path.join(repoDir, 'temp-reset.txt'), 'will reset\n', 'utf8');
+    git(repoDir, ['add', 'temp-reset.txt']);
+    git(repoDir, ['commit', '-m', 'feat: temp before reset']);
+    git(repoDir, ['reset', '--hard', 'main']);
+    st = await client.callTool('git_repo_status', { repoPath: repoDir });
+    assert.equal(st.data.isMergedIntoDefault, false, 'branch reset back to main must not be marked merged');
+
+    // 3. Branch with only --allow-empty commit
+    git(repoDir, ['checkout', '-b', 'feature/allow-empty', 'main']);
+    git(repoDir, ['commit', '--allow-empty', '-m', 'chore: empty']);
+    st = await client.callTool('git_repo_status', { repoPath: repoDir });
+    assert.equal(st.data.isMergedIntoDefault, false, 'allow-empty branch must not be marked merged');
+
+    // 4. Real --no-ff merge
+    git(repoDir, ['checkout', '-b', 'feature/noff', 'main']);
+    writeFileSync(path.join(repoDir, 'noff.txt'), 'noff\n', 'utf8');
+    git(repoDir, ['add', 'noff.txt']);
+    git(repoDir, ['commit', '-m', 'feat: noff']);
+    git(repoDir, ['checkout', 'main']);
+    git(repoDir, ['merge', '--no-ff', 'feature/noff', '-m', 'Merge branch feature/noff']);
+    git(repoDir, ['checkout', 'feature/noff']);
+    st = await client.callTool('git_repo_status', { repoPath: repoDir });
+    assert.equal(st.data.isMergedIntoDefault, true);
+    assert.equal(st.data.mergeDetectionMethod, 'ancestor');
+
+    // 5. Real fast-forward merge (branch has commit reflog)
+    git(repoDir, ['checkout', '-b', 'feature/ff', 'main']);
+    writeFileSync(path.join(repoDir, 'ff.txt'), 'ff\n', 'utf8');
+    git(repoDir, ['add', 'ff.txt']);
+    git(repoDir, ['commit', '-m', 'feat: ff']);
+    git(repoDir, ['checkout', 'main']);
+    git(repoDir, ['merge', '--ff-only', 'feature/ff']);
+    git(repoDir, ['checkout', 'feature/ff']);
+    st = await client.callTool('git_repo_status', { repoPath: repoDir });
+    assert.equal(st.data.isMergedIntoDefault, true);
+    assert.equal(st.data.mergeDetectionMethod, 'ancestor');
+
+    // 6. Real --squash merge, then add unmerged commit on old branch
+    git(repoDir, ['checkout', '-b', 'feature/squash', 'main']);
+    writeFileSync(path.join(repoDir, 'squash.txt'), 'squash\n', 'utf8');
+    git(repoDir, ['add', 'squash.txt']);
+    git(repoDir, ['commit', '-m', 'feat: squash']);
+    git(repoDir, ['checkout', 'main']);
+    git(repoDir, ['merge', '--squash', 'feature/squash']);
+    git(repoDir, ['commit', '-m', 'feat: squash (#1)']);
+    git(repoDir, ['checkout', 'feature/squash']);
+    st = await client.callTool('git_repo_status', { repoPath: repoDir });
+    assert.equal(st.data.isMergedIntoDefault, true);
+    assert.equal(st.data.mergeDetectionMethod, 'squash-tree');
+
+    writeFileSync(path.join(repoDir, 'squash-extra.txt'), 'new unmerged work\n', 'utf8');
+    git(repoDir, ['add', 'squash-extra.txt']);
+    git(repoDir, ['commit', '-m', 'feat: post-squash work']);
+    st = await client.callTool('git_repo_status', { repoPath: repoDir });
+    assert.equal(st.data.isMergedIntoDefault, false, 'post-squash new commit must not be marked merged');
+    assert.ok(st.data.aheadOfDefault > 0);
+
+    // 7. Missing main/master default branch -> git_init restores main
+    execFileSync('git', ['init', '-b', 'trunk', noMainDir], { encoding: 'utf8' });
+    git(noMainDir, ['config', 'user.name', 'Test User']);
+    git(noMainDir, ['config', 'user.email', 'test@example.com']);
+    writeFileSync(path.join(noMainDir, 'trunk.txt'), 'trunk\n', 'utf8');
+    git(noMainDir, ['add', 'trunk.txt']);
+    git(noMainDir, ['commit', '-m', 'chore: trunk init']);
+
+    let noMainSt = await client.callTool('git_repo_status', { repoPath: noMainDir });
+    assert.equal(noMainSt.data.hasDefaultBranch, false);
+    const initMainRes = await client.callTool('git_init', { repoPath: noMainDir, defaultBranch: 'main' });
+    assert.equal(initMainRes.data.success, true);
+    noMainSt = await client.callTool('git_repo_status', { repoPath: noMainDir });
+    assert.equal(noMainSt.data.hasDefaultBranch, true);
+    assert.equal(noMainSt.data.hasLocalDefaultBranch, true);
+
+    // 8. cherry-pick conflict & abort recovery
+    git(repoDir, ['checkout', '-b', 'feature/cp-source', 'main']);
+    writeFileSync(path.join(repoDir, 'app.txt'), 'from-cp\n', 'utf8');
+    git(repoDir, ['add', 'app.txt']);
+    git(repoDir, ['commit', '-m', 'feat: cp change']);
+    const cpSha = git(repoDir, ['rev-parse', 'HEAD']);
+
+    git(repoDir, ['checkout', '-b', 'feature/cp-target', 'main']);
+    writeFileSync(path.join(repoDir, 'app.txt'), 'from-target\n', 'utf8');
+    git(repoDir, ['add', 'app.txt']);
+    git(repoDir, ['commit', '-m', 'feat: target change']);
+
+    assert.throws(() => git(repoDir, ['cherry-pick', cpSha]));
+    st = await client.callTool('git_repo_status', { repoPath: repoDir });
+    assert.equal(st.data.hasConflict, true);
+    assert.equal(st.data.inProgressOperation, 'cherry-pick');
+    assert.equal(st.data.hasUnresolvedConflicts, true);
+    assert.ok(st.data.conflictFiles.includes('app.txt'));
+
+    const abortRes = await client.callTool('git_pull', { repoPath: repoDir, mode: 'abort' });
+    assert.equal(abortRes.data.success, true);
+    assert.equal(abortRes.data.action, 'cherry_pick_aborted');
+
+    st = await client.callTool('git_repo_status', { repoPath: repoDir });
+    assert.equal(st.data.hasConflict, false);
+    assert.equal(st.data.hasUnresolvedConflicts, false);
+    assert.equal(st.data.inProgressOperation, null);
+
+    // 8b. conflictsWithDefault preflight check (without mutating index or creating index.lock)
+    git(repoDir, ['checkout', 'main']);
+    writeFileSync(path.join(repoDir, 'app.txt'), 'from-main-conflict\n', 'utf8');
+    git(repoDir, ['add', 'app.txt']);
+    git(repoDir, ['commit', '-m', 'feat: conflicting main change']);
+    git(repoDir, ['checkout', 'feature/cp-target']);
+    st = await client.callTool('git_repo_status', { repoPath: repoDir });
+    assert.ok(st.data.aheadOfDefault > 0);
+    assert.ok(st.data.behindDefault > 0);
+    assert.equal(st.data.conflictsWithDefault, true);
+    assert.equal(existsSync(path.join(repoDir, '.git', 'index.lock')), false);
+
+    // 8c. Unborn HEAD on master with staged file: git_init switches to main without dropping index
+    execFileSync('git', ['init', '-b', 'master', unbornDir], { encoding: 'utf8' });
+    writeFileSync(path.join(unbornDir, 'staged.txt'), 'staged before init\n', 'utf8');
+    git(unbornDir, ['add', 'staged.txt']);
+    const unbornInitRes = await client.callTool('git_init', { repoPath: unbornDir, defaultBranch: 'main' });
+    assert.equal(unbornInitRes.data.success, true);
+    assert.equal(unbornInitRes.data.currentBranch, 'main');
+    assert.equal(git(unbornDir, ['diff', '--cached', '--name-only']), 'staged.txt');
+
+    // 8d. Custom remote name ("upstream") with only remote master (no local master, no remote HEAD symref)
+    execFileSync('git', ['init', '--bare', customRemoteDir], { encoding: 'utf8' });
+    execFileSync('git', ['init', '-b', 'master', customSeedDir], { encoding: 'utf8' });
+    git(customSeedDir, ['config', 'user.name', 'Test User']);
+    git(customSeedDir, ['config', 'user.email', 'test@example.com']);
+    writeFileSync(path.join(customSeedDir, 'base.txt'), 'base\n', 'utf8');
+    git(customSeedDir, ['add', 'base.txt']);
+    git(customSeedDir, ['commit', '-m', 'chore: seed master']);
+    git(customSeedDir, ['remote', 'add', 'upstream', customRemoteDir]);
+    git(customSeedDir, ['push', 'upstream', 'master']);
+
+    execFileSync('git', ['init', '-b', 'feature/custom', customClientDir], { encoding: 'utf8' });
+    git(customClientDir, ['config', 'user.name', 'Test User']);
+    git(customClientDir, ['config', 'user.email', 'test@example.com']);
+    writeFileSync(path.join(customClientDir, 'local.txt'), 'local\n', 'utf8');
+    git(customClientDir, ['add', 'local.txt']);
+    git(customClientDir, ['commit', '-m', 'feat: local commit']);
+    git(customClientDir, ['remote', 'add', 'upstream', customRemoteDir]);
+    git(customClientDir, ['fetch', 'upstream']);
+
+    const customSt = await client.callTool('git_repo_status', { repoPath: customClientDir });
+    assert.equal(customSt.data.primaryRemote, 'upstream');
+    assert.equal(customSt.data.defaultBranch, 'master');
+    assert.equal(customSt.data.hasDefaultBranch, true);
+    assert.equal(customSt.data.hasRemoteDefaultBranch, true);
+    assert.equal(customSt.data.hasLocalDefaultBranch, false);
+  } finally {
+    await client.close();
+  }
+
+  // 9. gh_pr & gh_release view classification + headMatchesPr
+  const headSha = git(repoDir, ['rev-parse', 'HEAD']);
+  const ghCases = [
+    { scenario: 'pr-merged-match', tool: 'gh_pr', expect: (d) => d.exists === true && d.headMatchesPr === true && d.pr.headRefOid === headSha },
+    { scenario: 'pr-merged-stale', tool: 'gh_pr', expect: (d) => d.exists === true && d.headMatchesPr === false },
+    { scenario: 'not-found', tool: 'gh_pr', expect: (d) => d.exists === false && d.reason === 'not_found' },
+    { scenario: 'not-auth', tool: 'gh_pr', expect: (d) => d.exists === false && d.reason === 'not_authenticated' },
+    { scenario: 'not-github', tool: 'gh_pr', expect: (d) => d.exists === false && d.reason === 'not_github_remote' },
+    { scenario: 'repo-404', tool: 'gh_pr', expect: (d) => d.exists === false && d.reason === 'api_or_network_error' },
+    { scenario: 'release-not-found', tool: 'gh_release', expect: (d) => d.exists === false && d.reason === 'not_found' },
+    { scenario: 'repo-404', tool: 'gh_release', expect: (d) => d.exists === false && d.reason === 'api_or_network_error' },
+  ];
+
+  try {
+    for (const tc of ghCases) {
+      const c = new McpTestClient(false, {
+        PATH: `${binDir}:${process.env.PATH || ''}`,
+        MOCK_GH_EDGE: tc.scenario,
+        MOCK_PR_HEAD_OID: headSha,
+      });
+      try {
+        await c.request('initialize', { protocolVersion: '2025-03-26', capabilities: {} });
+        c.notify('notifications/initialized', {});
+        const res = await c.callTool(tc.tool, { repoPath: repoDir, action: 'view' });
+        assert.equal(tc.expect(res.data), true, `Failed gh view case ${tc.scenario}: ${JSON.stringify(res.data)}`);
+      } finally {
+        await c.close();
+      }
+    }
+  } finally {
+    rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
