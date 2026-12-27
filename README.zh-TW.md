@@ -23,7 +23,7 @@ agy plugin install https://github.com/AndyAWD/antigravity-github-flow
 3. **即時步驟進度清單（`update_steps`）**：於多步驟技能中顯示即時進度（`N/M steps`），並自動相容舊版環境。
 4. **慣例式提交與精準暫存隔離**：自動拆分工作區變更為獨立邏輯提交，透過 `git commit --only` 保留使用者其他已暫存檔案，並在結尾標註人工智慧（Artificial Intelligence）產生者簽名（`Generated-by`）。
 5. **敏捷單一主幹與多軌安全同步**：以 `main` 主分支為核心，內建非當前分支本地快轉與診斷決策樹，兼顧效率與工作區安全。
-6. **標準化雙語文件、版本發布與 Remote Agents 規範技能**：整合多語系拉取請求範本、中英雙語 GitHub Release 發布說明、雙語說明文件智慧同步，以及自包含 Remote Agents 規範技能建置（執行 `npm run build:remote-skill` 產出 12 個檔案至 `dist/github-flow-docs-spec/`，無須本機伺服器），可直接於 **Plugins > Skills** 點選 **`+`（Add Skill）** 上傳為個人技能，或複製至目標儲存庫的 `.agents/skills/github-flow-docs-spec/`。
+6. **標準化雙語文件、版本發布與 Remote Agents 規範技能**：整合多語系拉取請求範本、中英雙語 GitHub Release 發布說明、雙語說明文件智慧同步，以及自包含 Remote Agents 規範技能建置（執行 `npm run build:remote-skill` 產出 12 個檔案至 `dist/github-flow-docs-spec/`，內含單一雙模 `validate-docs.js` 腳本，支援官方 GitHub 外掛 `preflight` 預檢、雙軌降級與 GraphQL `HTTP 403` REST 降級指引，無須本機伺服器），可直接於 **Plugins > Skills** 點選 **`+`（Add Skill）** 上傳為個人技能，或複製至目標儲存庫的 `.agents/skills/github-flow-docs-spec/`。
 
 ## 如何管理與切換外掛程式
 
@@ -71,11 +71,12 @@ antigravity-github-flow/
 │   └── github-flow-docs-spec/
 │       ├── SKILL.md
 │       ├── references/
+│       │   ├── github-plugin-bridge.md
 │       │   ├── pr-spec.md
 │       │   ├── readme-spec.md
 │       │   └── release-spec.md
 │       └── scripts/
-│           └── validate-docs.mjs
+│           └── validate-docs.js
 ├── scripts/
 │   ├── build-remote-skill.mjs
 │   ├── mcp/

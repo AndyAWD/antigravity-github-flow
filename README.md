@@ -23,7 +23,7 @@ agy plugin install https://github.com/AndyAWD/antigravity-github-flow
 3. **Live Step Checklist (`update_steps`)**: Multi-step workflows display real-time progress (`N/M steps`) in CLI and App UI, with automatic fallback for older environments.
 4. **Strict Conventional Commits & Exclusive Index Commits**: Splits unrelated changes into discrete commits, preserves unrelated staged files via `git commit --only`, and attaches AI generator attribution (`Generated-by`).
 5. **Streamlined Single-Trunk Model & Safe Sync**: Centered around `main`, with non-current branch background fast-forwarding and diagnostic decision trees.
-6. **Standardized Bilingual Docs, Releases & Remote Agents Spec Skill**: Integrated multi-language PR templates, bilingual GitHub Release changelogs, automated bilingual README synchronization, and a self-contained Remote Agents skill builder (`npm run build:remote-skill` → `dist/github-flow-docs-spec/`, 12 files, zero local MCP server dependency) ready for **Plugins > Skills > `+` (Add Skill)** upload or copying into `.agents/skills/github-flow-docs-spec/`.
+6. **Standardized Bilingual Docs, Releases & Remote Agents Spec Skill**: Integrated multi-language PR templates, bilingual GitHub Release changelogs, automated bilingual README synchronization, and a self-contained Remote Agents skill builder (`npm run build:remote-skill` → `dist/github-flow-docs-spec/`, 12 files, zero local MCP server dependency) with a single dual-mode `validate-docs.js` script supporting `preflight` checks for the official GitHub plugin, dual-track fallback, and GraphQL `HTTP 403` REST fallback—ready for **Plugins > Skills > `+` (Add Skill)** upload or copying into `.agents/skills/github-flow-docs-spec/`.
 
 ## Plugin Management
 
@@ -71,11 +71,12 @@ antigravity-github-flow/
 │   └── github-flow-docs-spec/
 │       ├── SKILL.md
 │       ├── references/
+│       │   ├── github-plugin-bridge.md
 │       │   ├── pr-spec.md
 │       │   ├── readme-spec.md
 │       │   └── release-spec.md
 │       └── scripts/
-│           └── validate-docs.mjs
+│           └── validate-docs.js
 ├── scripts/
 │   ├── build-remote-skill.mjs
 │   ├── mcp/
