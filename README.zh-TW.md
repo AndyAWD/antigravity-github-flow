@@ -125,9 +125,9 @@ antigravity-github-flow/
 - **使用情境**：不確定下一步該做什麼，或希望由人工智慧自動推進 GitHub Flow 開發流程時。
 - **運作流程**：
   1. 一次呼叫 `git_fetch` 與 `git_repo_status` 完成遠端狀態擷取與全景診斷。
-  2. 檢查衝突、分離標頭、版本控制初始化與 `main` 主分支狀態。
-  3. 依工作區狀態自動導向 `/github-flow-commit`、`/github-flow-pull` 或 `/github-flow-push`。
-  4. 依分支狀態推進拉取請求、合併、標記版本或發布準備，並透過 `update_steps` 回報進度。
+  2. 依序執行基礎建設（初始化與初始提交）、進行中衝突／作業排解、分離標頭、主分支補建與已合併分支清理防護。
+  3. 依工作區變更與遠端狀態導向 `/github-flow-commit`、`/github-flow-pull` 或 `/github-flow-push`，並避免推播 0 提交空分支或被刻意保留的未追蹤檔案卡住。
+  4. 依分支狀態互動推進拉取請求（含舊 PR 已合併後新增提交之防護）、合併、標籤與未發布之 GitHub Release 檢查，並透過 `update_steps` 回報進度。
 
 ### 2. 慣例式提交（Commit）
 
