@@ -1,6 +1,6 @@
 {
   "name": "antigravity-github-flow",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Automated GitHub Flow and Conventional Commits v1.0.0 workflow with MCP Git/GitHub tools, branch guards, bilingual PRs, releases, and README sync.",
   "author": "AndyAWD <anandydy529@gmail.com>",
   "license": "MIT",
