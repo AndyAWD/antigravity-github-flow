@@ -6,7 +6,7 @@
 
 全面支援 Google Antigravity 的三大核心平台：Antigravity 命令列介面（Command-Line Interface）（`agy`）、Antigravity 整合開發環境（Integrated Development Environment）以及 Antigravity 2.0 桌面應用程式。
 
-本外掛程式內建零相依性的模型脈絡協定（Model Context Protocol）伺服器，依據慣例式提交（Conventional Commits）v1.0.0 規範自動產生精確的 Git 提交（Commit），並以單一 `main` 主分支為核心，串聯分支建立、拉取請求（Pull Request）發布、中英雙語發布說明（Release Notes）與雙語說明文件生成等完整生命週期。
+本外掛程式內建零相依性的模型脈絡協定（Model Context Protocol）伺服器，依據慣例式提交（Conventional Commits）v1.0.0 規範自動產生精確的 Git 提交（Commit），並以單一 `main` 主分支為核心，串聯分支建立、拉取請求（Pull Request）發布、中英雙語發布說明（Release Notes）與雙語說明文件生成等完整生命週期。同時支援以單一規範來源建置自包含的 Remote Agents 文件規範技能（`github-flow-docs-spec`）。
 
 ## 如何安裝
 
@@ -18,12 +18,12 @@ agy plugin install https://github.com/AndyAWD/antigravity-github-flow
 
 ## 特色亮點
 
-1. **內建零相依性 MCP 伺服器（`antigravity-github-flow_git`）**：以純 Node.js 18+ 實作 14 個 Git 與 GitHub CLI（`gh`）結構化工具（免執行 `npm install`），採預設延遲載入（Lazy Loading），首次核准伺服器權限後即可大幅減少終端機確認次數。
+1. **內建零相依性模型脈絡協定伺服器（`antigravity-github-flow_git`）**：以純 Node.js 18+ 實作 14 個 Git 與 GitHub CLI（`gh`）結構化工具（免執行 `npm install`），採預設延遲載入（Lazy Loading）；首次核准伺服器權限（`mcp(antigravity-github-flow_git/*)`）後，14 項 Git 與 GitHub 操作皆免逐次終端機確認。
 2. **選用輕量級執行專員（`git-runner`）**：可透過 `/agents` 或 `agy --agent git-runner` 切換至 `model: flash` 專員（`mainAgent: true`、`inheritMcp: true`），專注處理 Git 工作流程並節省高階模型額度。
 3. **即時步驟進度清單（`update_steps`）**：於多步驟技能中顯示即時進度（`N/M steps`），並自動相容舊版環境。
-4. **慣例式提交與精準暫存隔離**：自動拆分工作區變更為獨立邏輯提交，透過 `git commit --only` 保留使用者其他已暫存檔案，並在結尾標註 AI 產生者簽名（`Generated-by`）。
+4. **慣例式提交與精準暫存隔離**：自動拆分工作區變更為獨立邏輯提交，透過 `git commit --only` 保留使用者其他已暫存檔案，並在結尾標註人工智慧（Artificial Intelligence）產生者簽名（`Generated-by`）。
 5. **敏捷單一主幹與多軌安全同步**：以 `main` 主分支為核心，內建非當前分支本地快轉與診斷決策樹，兼顧效率與工作區安全。
-6. **標準化雙語文件與版本發布**：提供多語系拉取請求範本、中英雙語 GitHub Release 發布說明，以及雙語說明文件智慧同步機制。
+6. **標準化雙語文件、版本發布與 Remote Agents 規範技能**：整合多語系拉取請求範本、中英雙語 GitHub Release 發布說明、雙語說明文件智慧同步，以及自包含 Remote Agents 規範技能建置（執行 `npm run build:remote-skill` 產出 12 個檔案至 `dist/github-flow-docs-spec/`，內含單一雙模 `validate-docs.js` 腳本，支援官方 GitHub 外掛 `preflight` 預檢、雙軌降級與 GraphQL `HTTP 403` REST 降級指引，無須本機伺服器），可直接於 **Plugins > Skills** 點選 **`+`（Add Skill）** 上傳為個人技能，或複製至目標儲存庫的 `.agents/skills/github-flow-docs-spec/`。
 
 ## 如何管理與切換外掛程式
 
@@ -67,12 +67,25 @@ antigravity-github-flow/
 ├── LICENSE
 ├── README.md
 ├── README.zh-TW.md
+├── remote-skill/
+│   └── github-flow-docs-spec/
+│       ├── SKILL.md
+│       ├── references/
+│       │   ├── github-plugin-bridge.md
+│       │   ├── pr-spec.md
+│       │   ├── readme-spec.md
+│       │   └── release-spec.md
+│       └── scripts/
+│           └── validate-docs.js
 ├── scripts/
-│   └── mcp/
-│       ├── gh-tools.mjs
-│       ├── git-exec.mjs
-│       ├── git-tools.mjs
-│       └── server.mjs
+│   ├── build-remote-skill.mjs
+│   ├── mcp/
+│   │   ├── gh-tools.mjs
+│   │   ├── git-exec.mjs
+│   │   ├── git-tools.mjs
+│   │   └── server.mjs
+│   └── shared/
+│       └── docs-validators.mjs
 ├── templates/
 │   ├── README.template.md
 │   ├── README.zh-TW.template.md
@@ -82,6 +95,7 @@ antigravity-github-flow/
 │   └── PULL_REQUEST_TEMPLATE.bilingual.md
 ├── tests/
 │   ├── mcp-server.test.mjs
+│   ├── remote-skill.test.mjs
 │   └── skills-guardrails.test.mjs
 └── skills/
     ├── github-flow-auto-next/
@@ -190,9 +204,9 @@ antigravity-github-flow/
 /github-flow-version
 ```
 
-- **使用情境**：在當前分支準備發 PR 或打標籤前，依語意化版本（SemVer）同步更新專案版號時。
+- **使用情境**：在當前分支準備發起拉取請求或打標籤前，依語意化版本（Semantic Versioning）同步更新專案版號時。
 - **運作流程**：
-  1. 掃描專案所有版號定義檔（`package.json`、`plugin.json`、`build.gradle`、`pyproject.toml`、`Cargo.toml` 等）並依提交紀錄推算 SemVer 版號。
+  1. 掃描專案所有版號定義檔（`package.json`、`plugin.json`、`build.gradle`、`pyproject.toml`、`Cargo.toml` 等）並依提交紀錄推算語意化版本。
   2. 未指定版號或偵測到跨檔版號不一致時，透過 `ask_question` 提供候選版號供選擇。
   3. 同步更新所有版號定義檔並透過 `git_commit` 精準提交。
 - **參數與範例**（選用）：
@@ -209,7 +223,7 @@ antigravity-github-flow/
 - **使用情境**：在 `main` 主分支完成合併後，為節點標記正式版本標籤時。
 - **運作流程**：
   1. 透過 `git_repo_status` 與 `git_fetch` 確認位於乾淨的 `main` 或 `master` 主分支。
-  2. 呼叫 `git_tag(action: "list-untagged")` 分析合併節點與計算 SemVer 版號。
+  2. 呼叫 `git_tag(action: "list-untagged")` 分析合併節點與計算語意化版本。
   3. 呼叫 `git_tag(action: "create")` 建立 `vX.Y.Z` 附註標籤並透過 `git_push` 同步至遠端。
 - **參數與範例**（選用）：
 ```text
@@ -247,7 +261,7 @@ antigravity-github-flow/
 
 - **使用情境**：全新建立、增量更新或結構重構專案的雙語說明文件時。
 - **運作流程**：
-  1. 解析專案設定檔、`agents/`、`assets/`、`mcp_config.json` 與 `skills/` 目錄。
+  1. 解析專案設定檔、`agents/`、`assets/`、`mcp_config.json`、`scripts/mcp/`、`hooks.json`、`rules/`、`templates/` 與 `skills/` 目錄。
   2. 自動判定執行模式（全新建立、增量更新或結構重構）。
   3. 依標準規格同步產生對稱的 `README.md`（英文）與 `README.zh-TW.md`（繁體中文）。
 

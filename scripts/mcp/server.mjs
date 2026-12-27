@@ -171,6 +171,8 @@ export function startMcpStdioServer(handler = new GitHubFlowMcpHandler()) {
     drainBuffer();
   });
   process.stdin.on('end', () => process.exit(0));
+  process.once('SIGINT', () => process.exit(0));
+  process.once('SIGTERM', () => process.exit(0));
 }
 
 if (isDirectExecution(import.meta.url)) {

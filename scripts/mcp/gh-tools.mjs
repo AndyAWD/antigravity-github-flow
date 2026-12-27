@@ -1,7 +1,10 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { validateReleaseNotesFormat } from '../shared/docs-validators.mjs';
 import { assertSafeRefName, detectDefaultBranch, runGh, safeGit, validateRepoPath } from './git-exec.mjs';
+
+export { validateReleaseNotesFormat };
 
 const FALLBACK_RELEASE_TEMPLATE = `### What's Changed
 
@@ -40,108 +43,6 @@ function loadReleaseTemplate() {
   } catch {
     return FALLBACK_RELEASE_TEMPLATE;
   }
-}
-
-/**
- * 驗證發布說明是否符合外掛標準雙語範本（RELEASE.template.md）。
- */
-export function validateReleaseNotesFormat(notes) {
-  const issues = [];
-  const normalized = typeof notes === 'string' ? notes.replace(/\r\n/g, '\n').trim() : '';
-  if (!normalized) {
-    return { valid: false, issues: ['發布說明不可為空。'] };
-  }
-
-  const lines = normalized.split('\n');
-  const mainHeadingIdx = lines.findIndex((line) => line.trim() === "### What's Changed");
-  if (mainHeadingIdx === -1) {
-    issues.push("缺少標準主標題行 `### What's Changed`（不可改寫為 `## What's Changed (English)` 等非標準標題）。");
-  }
-
-  const enIdx = lines.findIndex((line) => line.trim() === '#### English');
-  if (enIdx === -1) {
-    issues.push('缺少標準英文區塊標題行 `#### English`。');
-  }
-
-  const zhIdx = lines.findIndex((line) => line.trim() === '#### 繁體中文');
-  if (zhIdx === -1) {
-    issues.push('缺少標準繁體中文區塊標題行 `#### 繁體中文`。');
-  }
-
-  if (enIdx !== -1 && zhIdx !== -1 && zhIdx <= enIdx) {
-    issues.push('`#### 繁體中文` 區塊必須位於 `#### English` 區塊之後。');
-  }
-
-  if (/\{\{[A-Z0-9_]+\}\}/.test(normalized) || /<(?:簡明|對應)[^>]+>/.test(normalized)) {
-    issues.push('發布說明包含尚未替換的範本佔位符（例如 `{{...}}` 或 `<...>`）。');
-  }
-
-  if (/\p{Extended_Pictographic}/u.test(normalized)) {
-    issues.push('發布說明嚴格禁止包含任何 Emoji 表情符號。');
-  }
-
-  const standaloneCategoryPattern =
-    /^\*\*(Feat|Fix|Refactor|Perf|Style|Test|Docs|Chore|新功能|修正|重構|效能|樣式|測試|文件|雜項):\*\*$/;
-  if (lines.some((line) => standaloneCategoryPattern.test(line.trim()))) {
-    issues.push('禁止將類別拆成獨立粗體段落（例如單獨一行的 `**Feat:**`），須使用扁平清單 `- **類別:** 摘要 by @帳號`。');
-  }
-
-  if (lines.some((line) => line.trim() === '---')) {
-    issues.push('標準範本中英文區塊之間不可插入 `---` 分隔線。');
-  }
-
-  const changelogIdx = lines.findIndex((line) => /^\*\*Full Changelog\*\*: https:\/\/\S+$/.test(line.trim()));
-  if (changelogIdx === -1) {
-    issues.push('文末缺少標準比對連結行 `**Full Changelog**: https://github.com/<owner>/<repo>/compare/...`（或初始版本 `/commits/...`）。');
-  }
-
-  const checkSectionBullets = (sectionLines, label, bulletRegex, itemPrefixRegex, disallowDashAuthor) => {
-    const validItems = sectionLines.filter((line) => bulletRegex.test(line.trim()));
-    if (validItems.length === 0) {
-      issues.push(`${label} 區塊至少須包含一筆標準格式項目（\`- **類別:** 摘要 by @帳號\`）。`);
-    }
-
-    const bareShaBullet = /^-\s+`[0-9a-f]{7,40}`(?:\s|$)/i;
-    const categoryShaBullet =
-      /^-\s+\*\*(?:Feat|Fix|Refactor|Perf|Style|Test|Docs|Chore|新功能|修正|重構|效能|樣式|測試|文件|雜項):\*\*\s+`[0-9a-f]{7,40}`(?:\s|$)/i;
-    if (sectionLines.some((line) => bareShaBullet.test(line.trim()) || categoryShaBullet.test(line.trim()))) {
-      issues.push(`${label} 區塊禁止在項目開頭保留裸 Commit SHA（例如 \`c62d6e9\`），請改寫為人讀摘要。`);
-    }
-
-    if (sectionLines.some((line) => itemPrefixRegex.test(line.trim()))) {
-      issues.push(`${label} 區塊禁止在類別標籤後重複原始慣例式前綴（例如 \`feat(scope):\`）。`);
-    }
-
-    if (disallowDashAuthor && sectionLines.some((line) => /\s—\s@[A-Za-z0-9-]+/.test(line))) {
-      issues.push(`${label} 區塊作者標註須統一使用 \`by @帳號\`，禁止使用 \`— @帳號\`。`);
-    }
-  };
-
-  if (enIdx !== -1) {
-    const enEnd = zhIdx !== -1 && zhIdx > enIdx ? zhIdx : changelogIdx > enIdx ? changelogIdx : lines.length;
-    const enLines = lines.slice(enIdx + 1, enEnd);
-    checkSectionBullets(
-      enLines,
-      '#### English',
-      /^- \*\*(Feat|Fix|Refactor|Perf|Style|Test|Docs|Chore):\*\* .+$/,
-      /^- \*\*(Feat|Fix|Refactor|Perf|Style|Test|Docs|Chore):\*\* (feat|fix|refactor|perf|style|test|docs|chore)(\([^)]+\))?:/i,
-      false
-    );
-  }
-
-  if (zhIdx !== -1) {
-    const zhEnd = changelogIdx > zhIdx ? changelogIdx : lines.length;
-    const zhLines = lines.slice(zhIdx + 1, zhEnd);
-    checkSectionBullets(
-      zhLines,
-      '#### 繁體中文',
-      /^- \*\*(新功能|修正|重構|效能|樣式|測試|文件|雜項):\*\* .+$/,
-      /^- \*\*(新功能|修正|重構|效能|樣式|測試|文件|雜項):\*\* (feat|fix|refactor|perf|style|test|docs|chore)(\([^)]+\))?:/i,
-      true
-    );
-  }
-
-  return { valid: issues.length === 0, issues };
 }
 
 function assertSafePrTarget(value) {
