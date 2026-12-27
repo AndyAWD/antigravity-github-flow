@@ -42,7 +42,8 @@ description: 依據 SemVer 2.0.0 規範，分析 main 主分支上未標籤的�
      {"questions":[{"question":"偵測到多個尚未打標籤的合併節點，請問要如何標記版本標籤？","options":["僅為最近一次合併節點標記新版號","逐一為所有未標籤合併節點標記版號","取消標記操作"],"is_multi_select":false}]}
      ```
    - 若尚無任何標籤（`isInitialRelease === true`）：預設初始版號為 `v1.0.0`（或參考 `package.json` 的 `version` 加上 `v` 前綴）。
-   - 否則依 SemVer 2.0.0 規則分析提交紀錄：`BREAKING CHANGE` / `feat!:` / `fix!:` → MAJOR；`feat:` → MINOR；`fix:` / `perf:` / `refactor:` → PATCH，產出帶 `v` 前綴之新版號。
+   - 否則優先檢查 `latestTag..HEAD` 區間內是否已更新專案版號定義檔（如 `package.json`、`plugin.json`）且版號高於 `latestTag`；若有則優先採用該版號（加上 `v` 前綴）。
+   - 若版號定義檔未變更，則依 SemVer 2.0.0 規則分析提交紀錄：`BREAKING CHANGE` / `feat!:` / `fix!:` → MAJOR；`feat:` → MINOR；`fix:` / `perf:` / `refactor:` → PATCH；若區間僅含 `docs:`、`chore:`、`test:`、`ci:`、`style:` 且未更新版號檔，預設以 PATCH（`X.Y.Z+1`）遞增，產出帶 `v` 前綴之新版號。
 
 ### 第三步：建立標籤並推播
 

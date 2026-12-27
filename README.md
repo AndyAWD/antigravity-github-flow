@@ -125,9 +125,9 @@ Once installed, trigger capabilities using natural language prompts or dedicated
 - **When to Use**: When unsure of the next step, or wishing to automate the GitHub Flow progression.
 - **How It Works**:
   1. Executes `git_fetch` and `git_repo_status` upfront in one read-only exploration phase.
-  2. Verifies VCS initialization, conflicts, detached HEAD, and `main` branch presence.
-  3. Routes working tree changes to `/github-flow-commit` or syncs via `/github-flow-pull` and `/github-flow-push`.
-  4. Advances PR creation, merge, tag, or release based on current branch context while tracking progress via `update_steps`.
+  2. Guards repository bootstrapping (init and initial commit), in-progress conflict/operation recovery, detached HEAD, missing default branch, and merged-branch cleanup in priority order.
+  3. Routes working tree changes and remote sync to `/github-flow-commit`, `/github-flow-pull`, or `/github-flow-push` while avoiding empty-branch pushes and untracked-file loops.
+  4. Interactively advances PRs (guarding new commits added after a merged PR), merges, tags, and missing GitHub Releases while tracking progress via `update_steps`.
 
 ### 2. Conventional Commits (Commit)
 

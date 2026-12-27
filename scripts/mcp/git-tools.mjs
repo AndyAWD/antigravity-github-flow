@@ -3,6 +3,7 @@ import path from 'node:path';
 import {
   assertSafeRefName,
   detectDefaultBranch,
+  resolvePrimaryRemote,
   runGit,
   safeGit,
   validateRelativeRepoFile,
@@ -238,11 +239,55 @@ function normalizeCommitMessage(repoPath, rawMsg) {
   }
 }
 
+function hasOwnBranchCommitsInReflog(reflogLines, defaultBranch, primaryRemote) {
+  if (!Array.isArray(reflogLines) || reflogLines.length === 0) return false;
+  const activeEntries = [];
+  for (const line of reflogLines) {
+    if (/^(?:branch:\s*Created\b|reset:\s*moving to\b)/i.test(line)) {
+      break;
+    }
+    activeEntries.push(line);
+  }
+  if (activeEntries.length === 0) return false;
+  const escapedDefault = defaultBranch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const escapedRemote = primaryRemote ? primaryRemote.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : '';
+  const remotePrefix = escapedRemote ? `(?:${escapedRemote}/|origin/)?` : '(?:origin/)?';
+  const syncDefaultPattern = new RegExp(
+    `^(?:merge|pull)\\s+(?:refs/(?:heads|remotes)/)?${remotePrefix}${escapedDefault}\\b.*Fast-forward`,
+    'i',
+  );
+  return activeEntries.some((line) => {
+    if (syncDefaultPattern.test(line)) return false;
+    if (/^pull\b.*Fast-forward$/i.test(line)) return false;
+    return /^(?:commit(?:\s|\(|:)|cherry-pick\b|merge\b|rebase\b)/i.test(line);
+  });
+}
+
 function handleGitRepoStatus({ repoPath }) {
   const cwd = validateRepoPath(repoPath);
   const isRepo = safeGit(cwd, ['rev-parse', '--is-inside-work-tree']) === 'true';
   if (!isRepo) {
-    return { isRepo: false, repoPath: cwd };
+    return {
+      isRepo: false,
+      repoPath: cwd,
+      hasHeadCommit: false,
+      hasDefaultBranch: false,
+      hasLocalDefaultBranch: false,
+      hasRemoteDefaultBranch: false,
+      isDetachedHead: false,
+      hasConflict: false,
+      hasUnresolvedConflicts: false,
+      inProgressOperation: null,
+      conflictTypes: [],
+      conflictFiles: [],
+      remotes: [],
+      primaryRemote: null,
+      originUrl: null,
+      hasTrackedChanges: false,
+      hasUntrackedFiles: false,
+      untrackedCount: 0,
+      untrackedFiles: [],
+    };
   }
 
   const repoRoot = safeGit(cwd, ['rev-parse', '--show-toplevel']) || cwd;
@@ -254,17 +299,30 @@ function handleGitRepoStatus({ repoPath }) {
   if (existsSync(path.join(gitDir, 'rebase-merge')) || existsSync(path.join(gitDir, 'rebase-apply'))) {
     conflictTypes.push('rebase');
   }
+  if (existsSync(path.join(gitDir, 'CHERRY_PICK_HEAD'))) conflictTypes.push('cherry-pick');
+  if (existsSync(path.join(gitDir, 'REVERT_HEAD'))) conflictTypes.push('revert');
   const conflictFiles = parsePorcelainConflicts(repoRoot);
-  const hasConflict = conflictTypes.length > 0 || conflictFiles.length > 0;
+  const hasUnresolvedConflicts = conflictFiles.length > 0;
+  const inProgressOperation = conflictTypes[0] || null;
+  const hasConflict = conflictTypes.length > 0 || hasUnresolvedConflicts;
 
   const currentBranch = safeGit(repoRoot, ['symbolic-ref', '--short', 'HEAD']);
   const hasHeadCommit = safeGit(repoRoot, ['rev-parse', '--verify', 'HEAD']) !== null;
+  const headSha = hasHeadCommit ? safeGit(repoRoot, ['rev-parse', 'HEAD']) : null;
   const isDetachedHead = Boolean(hasHeadCommit && !currentBranch);
   const defaultBranch = detectDefaultBranch(repoRoot);
 
   const remotesRaw = safeGit(repoRoot, ['remote'], { noOptionalLocks: true });
   const remotes = remotesRaw ? remotesRaw.split('\n').filter(Boolean) : [];
+  const primaryRemote = remotes.includes('origin') ? 'origin' : (remotes[0] || null);
   const originUrl = remotes.includes('origin') ? safeGit(repoRoot, ['remote', 'get-url', 'origin'], { noOptionalLocks: true }) : null;
+
+  const hasLocalDefaultBranch = safeGit(repoRoot, ['show-ref', '--verify', '--quiet', `refs/heads/${defaultBranch}`]) !== null;
+  const hasRemoteDefaultBranch = Boolean(
+    primaryRemote &&
+      safeGit(repoRoot, ['show-ref', '--verify', '--quiet', `refs/remotes/${primaryRemote}/${defaultBranch}`]) !== null,
+  );
+  const hasDefaultBranch = hasLocalDefaultBranch || hasRemoteDefaultBranch;
 
   const trackedStatusLines = getTrackedDirtyLines(repoRoot);
   const hasTrackedChanges = trackedStatusLines.length > 0;
@@ -280,24 +338,70 @@ function handleGitRepoStatus({ repoPath }) {
   const upstream = currentBranch ? safeGit(repoRoot, ['rev-parse', '--abbrev-ref', '@{u}']) : null;
   const { ahead, behind } = hasHeadCommit ? getAheadBehind(repoRoot, upstream) : { ahead: 0, behind: 0 };
 
+  const remoteDefaultRef = hasRemoteDefaultBranch
+    ? `${primaryRemote}/${defaultBranch}`
+    : hasLocalDefaultBranch
+    ? defaultBranch
+    : null;
+
+  let aheadOfDefault = 0;
+  let behindDefault = 0;
+  let conflictsWithDefault = false;
   let isMergedIntoDefault = false;
   let mergeDetectionMethod = null;
-  if (currentBranch && currentBranch !== defaultBranch && currentBranch !== 'master' && hasHeadCommit) {
-    const remoteDefaultRef = remotes.includes('origin') &&
-      safeGit(repoRoot, ['rev-parse', '--verify', `origin/${defaultBranch}`])
-      ? `origin/${defaultBranch}`
-      : defaultBranch;
+  let cachedMergeTreeOut = undefined;
 
-    if (safeGit(repoRoot, ['rev-parse', '--verify', remoteDefaultRef])) {
-      if (safeGit(repoRoot, ['merge-base', '--is-ancestor', 'HEAD', remoteDefaultRef]) !== null) {
+  if (hasHeadCommit && remoteDefaultRef && currentBranch && currentBranch !== defaultBranch && currentBranch !== 'master') {
+    const relDefault = getAheadBehind(repoRoot, remoteDefaultRef);
+    aheadOfDefault = relDefault.ahead;
+    behindDefault = relDefault.behind;
+
+    if (aheadOfDefault > 0 && behindDefault > 0) {
+      try {
+        cachedMergeTreeOut = runGit(repoRoot, ['merge-tree', '--write-tree', remoteDefaultRef, 'HEAD']).trim();
+      } catch (err) {
+        cachedMergeTreeOut = null;
+        if (err && err.status === 1) {
+          conflictsWithDefault = true;
+        }
+      }
+    }
+
+    const defaultSha = safeGit(repoRoot, ['rev-parse', remoteDefaultRef]);
+    if (defaultSha && headSha && safeGit(repoRoot, ['merge-base', '--is-ancestor', 'HEAD', remoteDefaultRef]) !== null) {
+      const hasParent = safeGit(repoRoot, ['rev-parse', '--verify', `${headSha}^`]) !== null;
+      const fpRange = hasParent ? `${headSha}^..${remoteDefaultRef}` : remoteDefaultRef;
+      const fpList = (safeGit(repoRoot, ['rev-list', '--first-parent', fpRange]) || '').split('\n').filter(Boolean);
+      const isOnFirstParent = fpList.includes(headSha);
+      const reflogLines = (safeGit(repoRoot, ['reflog', 'show', '--format=%gs', `refs/heads/${currentBranch}`]) || '')
+        .split('\n')
+        .map((l) => l.trim())
+        .filter(Boolean);
+
+      if (!isOnFirstParent) {
+        if (!(reflogLines.length > 0 && /^(?:branch:\s*Created\b|reset:\s*moving to\b)/i.test(reflogLines[0]))) {
+          isMergedIntoDefault = true;
+          mergeDetectionMethod = 'ancestor';
+        }
+      } else if (hasOwnBranchCommitsInReflog(reflogLines, defaultBranch, primaryRemote)) {
         isMergedIntoDefault = true;
         mergeDetectionMethod = 'ancestor';
-      } else {
-        const defaultTree = safeGit(repoRoot, ['rev-parse', `${remoteDefaultRef}^{tree}`]);
-        const mergeTreeOut = safeGit(repoRoot, ['merge-tree', '--write-tree', remoteDefaultRef, 'HEAD']);
-        if (defaultTree && mergeTreeOut && mergeTreeOut.split('\n')[0].trim() === defaultTree) {
-          isMergedIntoDefault = true;
-          mergeDetectionMethod = 'squash-tree';
+      }
+    } else if (!conflictsWithDefault) {
+      const mergeBase = safeGit(repoRoot, ['merge-base', remoteDefaultRef, 'HEAD']);
+      if (mergeBase && headSha && defaultSha && mergeBase !== headSha && mergeBase !== defaultSha) {
+        const baseTree = safeGit(repoRoot, ['rev-parse', `${mergeBase}^{tree}`]);
+        const headTree = safeGit(repoRoot, ['rev-parse', 'HEAD^{tree}']);
+        if (baseTree && headTree && baseTree !== headTree) {
+          const defaultTree = safeGit(repoRoot, ['rev-parse', `${remoteDefaultRef}^{tree}`]);
+          const mergeTreeOut =
+            cachedMergeTreeOut !== undefined
+              ? cachedMergeTreeOut
+              : safeGit(repoRoot, ['merge-tree', '--write-tree', remoteDefaultRef, 'HEAD']);
+          if (defaultTree && mergeTreeOut && mergeTreeOut.split('\n')[0].trim() === defaultTree) {
+            isMergedIntoDefault = true;
+            mergeDetectionMethod = 'squash-tree';
+          }
         }
       }
     }
@@ -324,17 +428,27 @@ function handleGitRepoStatus({ repoPath }) {
     isRepo: true,
     repoPath: repoRoot,
     defaultBranch,
+    hasDefaultBranch,
+    hasLocalDefaultBranch,
+    hasRemoteDefaultBranch,
     currentBranch,
+    headSha,
     isDetachedHead,
     hasHeadCommit,
     hasConflict,
+    hasUnresolvedConflicts,
+    inProgressOperation,
     conflictTypes,
     conflictFiles,
     remotes,
+    primaryRemote,
     originUrl,
     upstream,
     ahead,
     behind,
+    aheadOfDefault,
+    behindDefault,
+    conflictsWithDefault,
     hasTrackedChanges,
     trackedStatusLines,
     hasUntrackedFiles: untrackedFiles.length > 0,
@@ -818,7 +932,15 @@ function handleGitPull({ repoPath, mode = 'ff-only', remote = 'origin', branch }
       runGit(cwd, ['merge', '--abort']);
       return { success: true, action: 'merge_aborted', message: '已中止合併並還原工作區。' };
     }
-    return { success: true, action: 'nothing_to_abort', message: '目前沒有進行中的合併或變基。' };
+    if (existsSync(path.join(gitDir, 'CHERRY_PICK_HEAD'))) {
+      runGit(cwd, ['cherry-pick', '--abort']);
+      return { success: true, action: 'cherry_pick_aborted', message: '已中止揀選並還原工作區。' };
+    }
+    if (existsSync(path.join(gitDir, 'REVERT_HEAD'))) {
+      runGit(cwd, ['revert', '--abort']);
+      return { success: true, action: 'revert_aborted', message: '已中止還原提交並還原工作區。' };
+    }
+    return { success: true, action: 'nothing_to_abort', message: '目前沒有進行中的合併、變基、揀選或還原作業。' };
   }
 
   try {
@@ -877,7 +999,13 @@ function handleGitMerge({ repoPath, action, sourceBranch, targetBranch, forceDel
 
   if (action === 'checkout') {
     const target = assertSafeRefName(targetBranch || detectDefaultBranch(cwd), 'targetBranch');
-    runGit(cwd, ['checkout', target]);
+    const hasLocal = safeGit(cwd, ['show-ref', '--verify', '--quiet', `refs/heads/${target}`]) !== null;
+    const primaryRemote = resolvePrimaryRemote(cwd);
+    if (!hasLocal && primaryRemote && safeGit(cwd, ['show-ref', '--verify', '--quiet', `refs/remotes/${primaryRemote}/${target}`]) !== null) {
+      runGit(cwd, ['checkout', '--track', `${primaryRemote}/${target}`]);
+    } else {
+      runGit(cwd, ['checkout', target]);
+    }
     return { success: true, action, currentBranch: target };
   }
 
@@ -985,8 +1113,9 @@ function handleGitInit({ repoPath, defaultBranch = 'main' }) {
   const cwd = validateRepoPath(repoPath);
   const targetBranch = assertSafeRefName(defaultBranch, 'defaultBranch');
   const alreadyRepo = safeGit(cwd, ['rev-parse', '--is-inside-work-tree']) === 'true';
+  let hasHead = alreadyRepo ? safeGit(cwd, ['rev-parse', '--verify', 'HEAD']) !== null : false;
 
-  if (alreadyRepo) {
+  if (alreadyRepo && hasHead) {
     const dirtyFiles = getTrackedDirtyLines(cwd);
     if (dirtyFiles.length > 0) {
       return {
@@ -996,23 +1125,38 @@ function handleGitInit({ repoPath, defaultBranch = 'main' }) {
         message: '偵測到工作區尚有已追蹤檔案之未提交變更，初始化技能不處理既有程式碼提交。',
       };
     }
-  } else {
+  } else if (!alreadyRepo) {
     runGit(cwd, ['init']);
+    hasHead = safeGit(cwd, ['rev-parse', '--verify', 'HEAD']) !== null;
   }
 
-  const hasHead = safeGit(cwd, ['rev-parse', '--verify', 'HEAD']) !== null;
   const currentBranch = safeGit(cwd, ['symbolic-ref', '--short', 'HEAD']);
+  const primaryRemote = resolvePrimaryRemote(cwd);
+  const remoteTargetRef = primaryRemote ? `refs/remotes/${primaryRemote}/${targetBranch}` : null;
+  const remoteTargetShort = primaryRemote ? `${primaryRemote}/${targetBranch}` : null;
 
   if (!hasHead) {
     runGit(cwd, ['symbolic-ref', 'HEAD', `refs/heads/${targetBranch}`], { noOptionalLocks: false });
   } else if (currentBranch === 'master' && targetBranch !== 'master') {
     runGit(cwd, ['branch', '-m', 'master', targetBranch]);
+  } else if (safeGit(cwd, ['show-ref', '--verify', '--quiet', `refs/heads/${targetBranch}`]) === null) {
+    if (remoteTargetRef && safeGit(cwd, ['show-ref', '--verify', '--quiet', remoteTargetRef]) !== null) {
+      if (!currentBranch) {
+        runGit(cwd, ['checkout', '-B', targetBranch, '--track', remoteTargetShort]);
+      } else {
+        runGit(cwd, ['branch', '--track', targetBranch, remoteTargetShort]);
+      }
+    } else if (!currentBranch) {
+      runGit(cwd, ['checkout', '-b', targetBranch]);
+    } else {
+      runGit(cwd, ['branch', targetBranch]);
+    }
   }
 
   let upstreamLinked = null;
-  if (hasHead && safeGit(cwd, ['rev-parse', '--verify', `refs/remotes/origin/${targetBranch}`])) {
-    runGit(cwd, ['branch', `--set-upstream-to=origin/${targetBranch}`, targetBranch]);
-    upstreamLinked = `origin/${targetBranch}`;
+  if (hasHead && remoteTargetRef && safeGit(cwd, ['rev-parse', '--verify', remoteTargetRef])) {
+    runGit(cwd, ['branch', `--set-upstream-to=${remoteTargetShort}`, targetBranch]);
+    upstreamLinked = remoteTargetShort;
   }
 
   return {

@@ -35,6 +35,9 @@ export function shouldDisableOptionalLocks(args, options = {}) {
   if (args[0] === 'symbolic-ref') {
     return args.includes('--short') && !args.includes('-d') && !args.includes('--delete');
   }
+  if (args[0] === 'reflog') {
+    return args.length === 1 || args[1] === 'show' || args[1] === 'exists';
+  }
   return NO_OPTIONAL_LOCKS_SUBCOMMANDS.has(args[0]);
 }
 
@@ -179,7 +182,17 @@ export function runGh(repoPath, args, options = {}) {
 }
 
 /**
- * 偵測儲存庫預設主分支名稱（優先 main，其次 master，最後 origin/HEAD）。
+ * 解析儲存庫主要遠端名稱（優先 origin，否則取第一個已設定的遠端）。
+ */
+export function resolvePrimaryRemote(repoPath) {
+  const remotesRaw = safeGit(repoPath, ['remote'], { noOptionalLocks: true });
+  const remotes = remotesRaw ? remotesRaw.split('\n').filter(Boolean) : [];
+  if (remotes.length === 0) return null;
+  return remotes.includes('origin') ? 'origin' : remotes[0];
+}
+
+/**
+ * 偵測儲存庫預設主分支名稱（優先本地 main/master，其次遠端 HEAD 與遠端 main/master）。
  */
 export function detectDefaultBranch(repoPath) {
   if (safeGit(repoPath, ['show-ref', '--verify', '--quiet', 'refs/heads/main']) !== null) {
@@ -188,9 +201,18 @@ export function detectDefaultBranch(repoPath) {
   if (safeGit(repoPath, ['show-ref', '--verify', '--quiet', 'refs/heads/master']) !== null) {
     return 'master';
   }
-  const originHead = safeGit(repoPath, ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD']);
-  if (originHead && originHead.includes('/')) {
-    return originHead.split('/').slice(1).join('/');
+  const remote = resolvePrimaryRemote(repoPath);
+  if (remote) {
+    const remoteHead = safeGit(repoPath, ['symbolic-ref', '--short', `refs/remotes/${remote}/HEAD`]);
+    if (remoteHead && remoteHead.includes('/')) {
+      return remoteHead.split('/').slice(1).join('/');
+    }
+    if (safeGit(repoPath, ['show-ref', '--verify', '--quiet', `refs/remotes/${remote}/main`]) !== null) {
+      return 'main';
+    }
+    if (safeGit(repoPath, ['show-ref', '--verify', '--quiet', `refs/remotes/${remote}/master`]) !== null) {
+      return 'master';
+    }
   }
   return 'main';
 }

@@ -77,6 +77,24 @@ function getTrackedDirtyLines(repoPath) {
   return raw ? raw.split('\n').filter(Boolean) : [];
 }
 
+function classifyGhViewError(err, kind = 'pr') {
+  if (err && err.code === 'ENOENT') {
+    return { installed: false, reason: 'gh_not_installed', message: 'gh CLI is not installed.' };
+  }
+  const msg = (err?.stderr || err?.stdout || err?.message || '').trim();
+  let reason = 'api_or_network_error';
+  const isResourceNotFound =
+    kind === 'release' ? /\brelease not found\b/i.test(msg) : /\bno pull requests found\b/i.test(msg);
+  if (isResourceNotFound) {
+    reason = 'not_found';
+  } else if (/not logged into|auth login|HTTP 401|Bad credentials|authentication/i.test(msg)) {
+    reason = 'not_authenticated';
+  } else if (/none of the git remotes|known GitHub host|could not determine base repository/i.test(msg)) {
+    reason = 'not_github_remote';
+  }
+  return { installed: true, reason, message: msg || `Failed to view ${kind}.` };
+}
+
 function handleGhPr({ repoPath, action, pr, title, body, base, draft }) {
   const cwd = validateRepoPath(repoPath);
 
@@ -86,13 +104,18 @@ function handleGhPr({ repoPath, action, pr, title, body, base, draft }) {
 
   if (action === 'view') {
     try {
-      const raw = runGh(cwd, ['pr', 'view', '--json', 'state,url,number,title'], { timeout: 15000 }).trim();
-      return { exists: true, pr: JSON.parse(raw) };
+      const raw = runGh(cwd, ['pr', 'view', '--json', 'state,url,number,title,headRefOid'], { timeout: 15000 }).trim();
+      const prData = JSON.parse(raw);
+      const headSha = safeGit(cwd, ['rev-parse', 'HEAD']);
+      return {
+        exists: true,
+        pr: prData,
+        headSha,
+        headMatchesPr: Boolean(prData && prData.headRefOid && headSha && prData.headRefOid === headSha),
+      };
     } catch (err) {
-      if (err && err.code === 'ENOENT') {
-        return { exists: false, installed: false, message: 'gh CLI is not installed.' };
-      }
-      return { exists: false, installed: true, message: (err.stderr || err.message || '').trim() };
+      const info = classifyGhViewError(err, 'pr');
+      return { exists: false, ...info };
     }
   }
 
@@ -203,10 +226,8 @@ function handleGhRelease({
       const raw = runGh(cwd, args, { timeout: 15000 }).trim();
       return { exists: true, release: JSON.parse(raw) };
     } catch (err) {
-      if (err && err.code === 'ENOENT') {
-        return { exists: false, installed: false, message: 'gh CLI is not installed.' };
-      }
-      return { exists: false, installed: true, message: (err.stderr || err.message || '').trim() };
+      const info = classifyGhViewError(err, 'release');
+      return { exists: false, ...info };
     }
   }
 

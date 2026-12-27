@@ -35,9 +35,14 @@ description: 依照 GitHub Flow 規則執行分支合併至 main 主分支。當
 
 > **同回合強制呼叫護欄（防停等）**：輸出前置表格／說明文字的**同一個回覆回合（Same Turn）內，必須立即附上 `ask_question` 工具呼叫**；嚴禁只輸出文字就結束回合等待使用者輸入「繼續」，亦嚴禁以純文字編號選項取代 `ask_question` 工具呼叫（若需更新 `update_steps` 可於同回合平行送出）。
 
-```json
-{"questions":[{"question":"目前在工作分支，請問您希望如何進行合併？","options":["透過 GitHub 建立 Pull Request 進行審查與線上合併","直接在本地端將目前分支合併至 main 主分支"],"is_multi_select":false}]}
-```
+- **若 `remotes.length === 0`（純本地儲存庫）**：不提供 GitHub Pull Request 選項，直接以 `ask_question` 確認是否在本地將目前分支合併至 `main` 主分支或取消操作：
+  ```json
+  {"questions":[{"question":"目前為純本地工作分支（無遠端儲存庫），請問是否直接在本地端合併至 main 主分支？","options":["直接在本地端將目前分支合併至 main 主分支","取消操作"],"is_multi_select":false}]}
+  ```
+- **若 `remotes.length > 0`（已設定遠端儲存庫）**：
+  ```json
+  {"questions":[{"question":"目前在工作分支，請問您希望如何進行合併？","options":["透過 GitHub 建立 Pull Request 進行審查與線上合併","直接在本地端將目前分支合併至 main 主分支"],"is_multi_select":false}]}
+  ```
 
 - **若選擇建立 Pull Request**：
   1. 讀取並執行 `github-flow-github-pr` 技能。
