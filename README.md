@@ -6,7 +6,7 @@ An Antigravity plugin for Google Antigravity (AGY), providing a streamlined, agi
 
 Comprehensive support across the three core platforms of Google Antigravity: Antigravity Command-Line Interface (CLI) (`agy`), Antigravity Integrated Development Environment (IDE), and Antigravity 2.0 Desktop Application.
 
-This plugin automatically produces precise Git commits following the Conventional Commits v1.0.0 specification, centered around a single `main` branch, orchestrating branch creation, Pull Request (PR) publication, bilingual GitHub Release notes, and automated bilingual documentation generation via a built-in zero-dependency Model Context Protocol (MCP) server.
+This plugin automatically produces precise Git commits following the Conventional Commits v1.0.0 specification, centered around a single `main` branch, orchestrating branch creation, Pull Request (PR) publication, bilingual GitHub Release notes, and automated bilingual documentation generation via a built-in zero-dependency Model Context Protocol (MCP) server. It also supports building a self-contained Remote Agents documentation spec skill (`github-flow-docs-spec`) from the same single source of truth.
 
 ## Installation
 
@@ -23,7 +23,7 @@ agy plugin install https://github.com/AndyAWD/antigravity-github-flow
 3. **Live Step Checklist (`update_steps`)**: Multi-step workflows display real-time progress (`N/M steps`) in CLI and App UI, with automatic fallback for older environments.
 4. **Strict Conventional Commits & Exclusive Index Commits**: Splits unrelated changes into discrete commits, preserves unrelated staged files via `git commit --only`, and attaches AI generator attribution (`Generated-by`).
 5. **Streamlined Single-Trunk Model & Safe Sync**: Centered around `main`, with non-current branch background fast-forwarding and diagnostic decision trees.
-6. **Standardized Bilingual Docs & Release Pipeline**: Integrated multi-language PR templates, bilingual GitHub Release changelogs, and automated bilingual README synchronization.
+6. **Standardized Bilingual Docs, Releases & Remote Agents Spec Skill**: Integrated multi-language PR templates, bilingual GitHub Release changelogs, automated bilingual README synchronization, and a self-contained Remote Agents skill builder (`npm run build:remote-skill` → `dist/github-flow-docs-spec/`, 12 files, zero local MCP server dependency) ready for **Plugins > Skills > `+` (Add Skill)** upload or copying into `.agents/skills/github-flow-docs-spec/`.
 
 ## Plugin Management
 
@@ -67,12 +67,24 @@ antigravity-github-flow/
 ├── LICENSE
 ├── README.md
 ├── README.zh-TW.md
+├── remote-skill/
+│   └── github-flow-docs-spec/
+│       ├── SKILL.md
+│       ├── references/
+│       │   ├── pr-spec.md
+│       │   ├── readme-spec.md
+│       │   └── release-spec.md
+│       └── scripts/
+│           └── validate-docs.mjs
 ├── scripts/
-│   └── mcp/
-│       ├── gh-tools.mjs
-│       ├── git-exec.mjs
-│       ├── git-tools.mjs
-│       └── server.mjs
+│   ├── build-remote-skill.mjs
+│   ├── mcp/
+│   │   ├── gh-tools.mjs
+│   │   ├── git-exec.mjs
+│   │   ├── git-tools.mjs
+│   │   └── server.mjs
+│   └── shared/
+│       └── docs-validators.mjs
 ├── templates/
 │   ├── README.template.md
 │   ├── README.zh-TW.template.md
@@ -82,6 +94,7 @@ antigravity-github-flow/
 │   └── PULL_REQUEST_TEMPLATE.bilingual.md
 ├── tests/
 │   ├── mcp-server.test.mjs
+│   ├── remote-skill.test.mjs
 │   └── skills-guardrails.test.mjs
 └── skills/
     ├── github-flow-auto-next/
@@ -247,7 +260,7 @@ Once installed, trigger capabilities using natural language prompts or dedicated
 
 - **When to Use**: When creating, updating, or refactoring bilingual README files.
 - **How It Works**:
-  1. Inspects workspace manifests, `agents/`, `assets/`, `mcp_config.json`, and `skills/` directory.
+  1. Inspects workspace manifests, `agents/`, `assets/`, `mcp_config.json`, `scripts/mcp/`, `hooks.json`, `rules/`, `templates/`, and `skills/`.
   2. Automatically identifies execution mode (Create, Update, or Refactor).
   3. Synchronizes symmetric `README.md` (English) and `README.zh-TW.md` (Traditional Chinese).
 
